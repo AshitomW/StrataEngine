@@ -334,18 +334,16 @@ void FoliageRenderer::generateScatterForChunk(
             }
 
         } else if (effectiveBiome == 3u) {
-            if (slope > 0.50f) {
-                objType = 4;
-                if (prob < 0.60f) continue;
-            } else if (relH < 0.15f || prob < 0.55f) {
+            if (slope > 0.42f) {
+                continue;
+            } else if (relH >= 0.04f && prob < 0.55f) {
                 objType = 2;
                 scale *= 1.25f;
-            } else if (prob < 0.80f) {
+            } else if (relH >= 0.14f && slope <= 0.35f && prob < 0.80f) {
                 objType = 6;
                 scale *= 1.4f;
             } else {
-                objType = 4;
-                scale *= 0.85f;
+                continue;
             }
         } else if (effectiveBiome == 5u) { // Alpine Emerald Valley
             if (relH > 0.52f || slope > 0.46f) {

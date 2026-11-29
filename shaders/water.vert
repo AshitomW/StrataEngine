@@ -68,7 +68,7 @@ void main() {
         float edgeMask = smoothstep(0.02, 0.15, ripUV.x) * smoothstep(0.98, 0.85, ripUV.x) *
                          smoothstep(0.02, 0.15, ripUV.y) * smoothstep(0.98, 0.85, ripUV.y);
         float ripH = textureLod(uRipples, ripUV, 0.0).r;
-        disp.y += ripH * 0.35 * edgeMask;
+        disp.y += ripH * 0.06 * edgeMask;
     }
 
     vec3 worldPos = basePos + disp;

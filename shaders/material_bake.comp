@@ -104,19 +104,19 @@ void evaluateLayer(int layer, vec2 uv, out vec3 albedo, out float height, out fl
         roughness = clamp(0.88 - strata * 0.08 + (1.0 - fissure) * 0.10, 0.65, 0.98);
         ao = mix(0.45, 1.0, fissure);
     } else if (layer == 2) {
-        // Layer 2: Beach Sand & Pebbles
+        // Layer 2: Smooth Wind-Rippled Beach Sand
         float ripples = sin(uv.x * 6.2831853 * 6.0 + tileFbm(uv, 4, 2, 301u) * 2.5) * 0.5 + 0.5;
-        float pebbles = smoothstep(0.14, 0.38, tileWorley(uv, 16, 302u));
+        float toneVar = tileFbm(uv, 4, 2, 302u) * 0.5 + 0.5;
         float fineGrain = tileNoise(uv, 64, 303u);
 
         vec3 goldenSand = vec3(0.62, 0.50, 0.31);
-        vec3 pebbleCol  = vec3(0.32, 0.27, 0.21);
+        vec3 lightSand  = vec3(0.68, 0.57, 0.39);
 
-        albedo = mix(pebbleCol, goldenSand, pebbles);
-        albedo *= (0.92 + ripples * 0.12 + fineGrain * 0.06);
-        height = clamp(0.35 + ripples * 0.30 + (1.0 - pebbles) * 0.35, 0.0, 1.0);
-        roughness = mix(0.65, 0.85, pebbles);
-        ao = mix(0.75, 1.0, pebbles);
+        albedo = mix(goldenSand, lightSand, clamp(toneVar, 0.0, 1.0));
+        albedo *= (0.94 + ripples * 0.08 + fineGrain * 0.04);
+        height = clamp(0.45 + ripples * 0.25 + fineGrain * 0.06, 0.0, 1.0);
+        roughness = clamp(0.80 - ripples * 0.06, 0.65, 0.88);
+        ao = 0.94 + ripples * 0.06;
     } else if (layer == 3) {
         // Layer 3: Wind-Sculpted Alpine Snow
         float drifts = tileFbm(uv, 4, 3, 401u) * 0.5 + 0.5;
@@ -216,7 +216,7 @@ void main() {
     evaluateLayer(layer, fract(uv + vec2(eps.x, 0.0)), dummyA, hR, dR, dAO);
     evaluateLayer(layer, fract(uv + vec2(0.0, eps.y)), dummyA, hU, dR, dAO);
 
-    float bumpStrength = (layer == 3) ? 2.2 : 5.0;
+    float bumpStrength = (layer == 2) ? 1.8 : ((layer == 3) ? 2.2 : 5.0);
     vec3 tNorm = normalize(vec3((hC - hR) * bumpStrength, (hC - hU) * bumpStrength, 1.0));
 
     imageStore(outAlbedoHeight, gid, vec4(albedo, hC));

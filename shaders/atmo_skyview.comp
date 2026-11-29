@@ -66,9 +66,10 @@ void main() {
     float v = uv.y;
     float adjV = (v < 0.5) ? -pow(1.0 - 2.0 * v, 2.0) : pow(2.0 * v - 1.0, 2.0);
     float elevation = adjV * (PI * 0.5);
+    float sampleEl = max(elevation, 0.004);
 
-    float cosEl = cos(elevation);
-    vec3 rd = normalize(vec3(cosEl * cos(azimuth), sin(elevation), cosEl * sin(azimuth)));
+    float cosEl = cos(sampleEl);
+    vec3 rd = normalize(vec3(cosEl * cos(azimuth), sin(sampleEl), cosEl * sin(azimuth)));
     vec3 ro = vec3(0.0, R_PLANET + 0.25, 0.0);
 
     vec3 sunDir = normalize(pc.sunDirTurbidity.xyz);

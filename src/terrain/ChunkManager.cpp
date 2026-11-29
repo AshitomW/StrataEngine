@@ -194,7 +194,7 @@ void ChunkManager::recordShadowCommands(
 ) {
     (void)config;
     uint32_t minLod = (cascadeIndex <= 1) ? 0u : (cascadeIndex == 2 ? 1u : 2u);
-    float maxChunkDist = cascadeSplitDist + CHUNK_SIZE * 1.15f;
+    float maxChunkDist = std::max(cascadeSplitDist + CHUNK_SIZE * 2.5f, 380.0f);
 
     for (uint32_t lod = minLod; lod < NUM_LOD_LEVELS; ++lod) {
         cmd.bindIndexBuffer(*m_lodIndexBuffers[lod]);

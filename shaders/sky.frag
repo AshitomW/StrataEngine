@@ -91,7 +91,8 @@ void main() {
     float windSpeed = max(ubo.weatherParams2.x, 1.0);
     float lightning = ubo.weatherParams2.z;
 
-    vec3 skyColor = texture(uSkyViewLUT, dirToSkyViewUV(rayDir)).rgb;
+    vec3 skySampleDir = normalize(vec3(rayDir.x, max(rayDir.y, 0.015), rayDir.z));
+    vec3 skyColor = texture(uSkyViewLUT, dirToSkyViewUV(skySampleDir)).rgb;
 
     // Darken sky slightly under heavy storm overcast
     float stormDim = smoothstep(0.60, 0.98, coverage);
@@ -108,6 +109,7 @@ void main() {
     if (sunVisibility > 0.001) {
         float sunDot = max(dot(rayDir, trueSunDir), 0.0);
         float sunDisc = smoothstep(0.99945, 0.99975, sunDot) * (14.0 * sunIntensity);
+        sunDisc *= smoothstep(-0.004, 0.012, rayDir.y);
         float sunCorona = pow(sunDot, 48.0) * (1.2 * sunIntensity);
         skyColor += ubo.sunColor.rgb * (sunDisc + sunCorona) * sunVisibility;
     }

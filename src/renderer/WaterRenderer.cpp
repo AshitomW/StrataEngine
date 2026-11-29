@@ -199,10 +199,15 @@ void WaterRenderer::updateSimulation(rhi::RHICommandList& cmd, const Camera& cam
     cmd.bindStorageTexture(1, *m_ripples[nextIdx]);
 
     float distToWater = std::abs(camPos.y - config.waterHeight);
-    float camWake = (config.interactiveRipples && distToWater < 4.0f) ? (1.0f - distToWater / 4.0f) : 0.0f;
+    float camWake = (config.interactiveRipples && distToWater < 1.2f && glm::length(uvDelta) > 1e-4f)
+        ? (1.0f - distToWater / 1.2f) * 0.5f
+        : 0.0f;
+
+    bool isRaining = (config.precipitationType > 0.5f && config.precipitationType < 1.5f && config.precipitationIntensity > 0.05f);
+    float rainRippleStrength = (config.interactiveRipples && isRaining) ? (config.precipitationIntensity * 0.75f) : 0.0f;
 
     RipplePC ripPC{};
-    ripPC.rippleParams = glm::vec4(time, dt, config.interactiveRipples ? (0.20f + config.precipitationIntensity * 1.6f) : 0.0f, 2.2f);
+    ripPC.rippleParams = glm::vec4(time, dt, rainRippleStrength, 4.2f);
     ripPC.cameraDelta = glm::vec4(uvDelta.x, uvDelta.y, 0.0f, camWake);
     cmd.pushConstants(rhi::ShaderStage::Compute, &ripPC, sizeof(RipplePC));
 

@@ -61,15 +61,13 @@ vec3 reconstructWorldPos(vec2 screenUV, float depth) {
     return worldPos.xyz / max(worldPos.w, 1e-5);
 }
 
-float sampleWaterShadow(vec3 worldPos, float viewDepth) {
-    float strength = ubo.shadowParams.x;
-    if (strength <= 0.001) return 1.0;
+float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
 
-    int cascade = 3;
-    if (viewDepth < ubo.cascadeSplits.x) cascade = 0;
-    else if (viewDepth < ubo.cascadeSplits.y) cascade = 1;
-    else if (viewDepth < ubo.cascadeSplits.z) cascade = 2;
-
+float sampleWaterCascade(int cascade, vec3 worldPos) {
     vec4 lsPos = ubo.lightSpaceMatrices[cascade] * vec4(worldPos, 1.0);
     vec3 proj = lsPos.xyz / lsPos.w;
     vec2 tileUV = proj.xy * 0.5 + 0.5;
@@ -80,8 +78,49 @@ float sampleWaterShadow(vec3 worldPos, float viewDepth) {
     vec2 tileOffset = vec2(float(cascade % 2), float(cascade / 2)) * 0.5;
     vec2 atlasUV = tileOffset + tileUV * 0.5;
     float bias = ubo.shadowParams.y * float(cascade + 1);
-    float d = texture(uShadowAtlas, atlasUV).r;
-    float shadow = ((proj.z - bias) <= d) ? 1.0 : 0.0;
+    vec2 texel = vec2(1.0 / 4096.0);
+
+    const vec2 poisson[8] = vec2[8](
+        vec2(-0.707, -0.707), vec2(0.707, -0.707), vec2(-0.707, 0.707), vec2(0.707, 0.707),
+        vec2(-0.95, 0.15),   vec2(0.95, -0.15),  vec2(0.15, 0.95),   vec2(-0.15, -0.95)
+    );
+    float angle = hash12(floor(worldPos.xz * 8.0)) * 6.2831853;
+    float ca = cos(angle), sa = sin(angle);
+    mat2 rot = mat2(ca, -sa, sa, ca);
+    float spread = 2.6 + float(cascade) * 0.33;
+
+    float shadow = 0.0;
+    for (int i = 0; i < 8; ++i) {
+        vec2 suv = atlasUV + (rot * poisson[i]) * texel * spread;
+        float d = texture(uShadowAtlas, suv).r;
+        shadow += ((proj.z - bias) <= d) ? 1.0 : 0.0;
+    }
+    return shadow * 0.125;
+}
+
+float sampleWaterShadow(vec3 worldPos, float viewDepth) {
+    float strength = ubo.shadowParams.x;
+    if (strength <= 0.001) return 1.0;
+
+    int cascade = 3;
+    float blendFactor = 0.0;
+    if (viewDepth < ubo.cascadeSplits.x) {
+        cascade = 0;
+        blendFactor = smoothstep(ubo.cascadeSplits.x * 0.82, ubo.cascadeSplits.x, viewDepth);
+    } else if (viewDepth < ubo.cascadeSplits.y) {
+        cascade = 1;
+        blendFactor = smoothstep(ubo.cascadeSplits.y * 0.82, ubo.cascadeSplits.y, viewDepth);
+    } else if (viewDepth < ubo.cascadeSplits.z) {
+        cascade = 2;
+        blendFactor = smoothstep(ubo.cascadeSplits.z * 0.82, ubo.cascadeSplits.z, viewDepth);
+    }
+
+    float shadow = sampleWaterCascade(cascade, worldPos);
+    if (blendFactor > 0.001 && cascade < 3) {
+        float nextShadow = sampleWaterCascade(cascade + 1, worldPos);
+        shadow = mix(shadow, nextShadow, blendFactor);
+    }
+
     float distFade = 1.0 - smoothstep(ubo.cascadeSplits.w * 0.80, ubo.cascadeSplits.w, viewDepth);
     return mix(1.0, shadow, strength * distFade);
 }
@@ -171,20 +210,22 @@ void main() {
     // Sample GPU spectral wave normals at 3 scales (swell + chop + capillary)
     vec2 uv1 = inUndisplacedPos.xz / 64.0;
     vec2 uv2 = inUndisplacedPos.xz / 23.0 + vec2(0.37, 0.71);
-    vec2 uv3 = inUndisplacedPos.xz / 6.5 + vec2(time * 0.08 * waveSpeed, -time * 0.06 * waveSpeed);
+    vec2 uv3 = inUndisplacedPos.xz / 6.5 + vec2(time * 0.03 * waveSpeed, -time * 0.02 * waveSpeed);
 
     vec3 n1 = texture(uWaveNormalSlope, uv1).xyz;
     vec3 n2 = texture(uWaveNormalSlope, uv2).xyz;
     vec3 n3 = texture(uWaveNormalSlope, uv3).xyz;
 
     float nearDetail = 1.0 - smoothstep(40.0, 320.0, dist);
-    vec3 N = normalize(n1 * 0.60 + n2 * 0.30 + vec3(n3.x, 1.0, n3.z) * (0.20 * nearDetail));
+    vec3 N = normalize(n1 * 0.60 + n2 * 0.30 + vec3(n3.x, 1.0, n3.z) * (0.08 * nearDetail));
 
     // Add interactive ripple normal gradient near camera
     vec2 ripUV = (inUndisplacedPos.xz - pc.gridCenter.zw) / 48.0 + 0.5;
     if (all(greaterThan(ripUV, vec2(0.02))) && all(lessThan(ripUV, vec2(0.98)))) {
+        float edgeMask = smoothstep(0.02, 0.15, ripUV.x) * smoothstep(0.98, 0.85, ripUV.x) *
+                         smoothstep(0.02, 0.15, ripUV.y) * smoothstep(0.98, 0.85, ripUV.y);
         vec4 rip = texture(uRipples, ripUV);
-        N = normalize(N + vec3(-rip.z * 2.5, 0.0, -rip.w * 2.5));
+        N = normalize(N + vec3(-rip.z * 0.75 * edgeMask, 0.0, -rip.w * 0.75 * edgeMask));
     }
 
     // Exact seabed depth & refraction via copied opaque depth/color buffers
@@ -215,6 +256,10 @@ void main() {
     float R0 = 0.0204;
     float fresnel = clamp(R0 + (1.0 - R0) * pow(1.0 - NdotV, 5.0), 0.03, 0.96);
 
+    // Shadows & illumination
+    float viewDepth = max(-(ubo.view * vec4(inWorldPos, 1.0)).z, 0.0);
+    float shadow = sampleWaterShadow(inWorldPos, viewDepth);
+
     // Physical Sky-View LUT + Screen-Space Raymarched Reflection + Sun glint
     float sunIntensity = ubo.atmosphereParams.z;
     vec3 R = reflect(-V, faceN);
@@ -225,17 +270,14 @@ void main() {
     vec3 envRefl = mix(skyRefl, ssrCol, ssrConf);
     float sunReflDot = max(dot(R, L), 0.0);
     float sunGlint = pow(sunReflDot, 380.0) * 8.0 + pow(sunReflDot, 42.0) * 0.55;
-    vec3 reflectionColor = envRefl + ubo.sunColor.rgb * sunGlint * sunIntensity * 0.75;
+    vec3 reflectionColor = envRefl + ubo.sunColor.rgb * sunGlint * sunIntensity * 0.75 * mix(0.15, 1.0, shadow);
 
-    // Shadows & illumination
-    float viewDepth = max(-(ubo.view * vec4(inWorldPos, 1.0)).z, 0.0);
-    float shadow = sampleWaterShadow(inWorldPos, viewDepth);
-
+    float bodyShadow = mix(0.38, 1.0, shadow);
     vec3 skyAmb = ubo.skyColorZenith.rgb * ubo.skyColorZenith.a * 1.4;
     vec3 groundAmb = ubo.skyColorHorizon.rgb * 0.35 * ubo.skyColorZenith.a;
     vec3 ambient = mix(groundAmb, skyAmb, faceN.y * 0.5 + 0.5) * ubo.atmosphereParams.w;
     float NdotL = max(dot(faceN, L), 0.0);
-    vec3 directLight = ubo.sunColor.rgb * sunIntensity * 0.65 * NdotL * shadow;
+    vec3 directLight = ubo.sunColor.rgb * sunIntensity * 0.65 * NdotL * bodyShadow;
 
     // Beer-Lambert spectral absorption through water volume
     vec3 sigma = vec3(0.42, 0.14, 0.06) / clarity;
@@ -256,9 +298,9 @@ void main() {
     vec3 waterBodyColor = mix(scatterTint, refractedScene * transmittance, clamp(transmittance.b, 0.0, 1.0));
 
     // Subsurface scattering through wave crests facing the sun
-    float crestMask = clamp(inWaveHeight * 1.8 + 0.25, 0.0, 1.0);
+    float crestMask = smoothstep(0.05, 0.55, inWaveHeight);
     float backLit = pow(max(dot(V, -L + faceN * 0.45), 0.0), 4.0);
-    vec3 sssGlow = vec3(0.04, 0.42, 0.38) * ubo.sunColor.rgb * sunIntensity * backLit * crestMask * 0.75 * shadow;
+    vec3 sssGlow = vec3(0.04, 0.42, 0.38) * ubo.sunColor.rgb * sunIntensity * backLit * crestMask * 0.28 * shadow;
     waterBodyColor += sssGlow;
 
     // Combine refraction/volume + sky reflection + HDR sun specular
