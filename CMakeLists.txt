@@ -71,12 +71,9 @@ set(SHADERS
     present_blit.vert
     rt_denoise.comp
     shadow_foliage.vert
-    shadow_structure.vert
     shadow_terrain.vert
     sky.frag
     sky.vert
-    structure.frag
-    structure.vert
     taa.comp
     terrain.comp
     terrain_rt_verts.comp
@@ -199,7 +196,6 @@ set(ENGINE_SOURCES
     src/renderer/Renderer.cpp
     src/renderer/ShadowRenderer.cpp
     src/renderer/SkyRenderer.cpp
-    src/renderer/StructureRenderer.cpp
     src/renderer/VolumetricRenderer.cpp
     src/renderer/WaterRenderer.cpp
     src/renderer/WeatherSystem.cpp

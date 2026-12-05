@@ -4,7 +4,6 @@
 #include "camera/Camera.hpp"
 #include "terrain/ChunkManager.hpp"
 #include "renderer/FoliageRenderer.hpp"
-#include "renderer/StructureRenderer.hpp"
 #include "terrain/TerrainTypes.hpp"
 #include <array>
 #include <memory>
@@ -28,7 +27,6 @@ public:
         const rhi::RHIBuffer& globalUBO,
         ChunkManager& chunkManager,
         FoliageRenderer& foliageRenderer,
-        StructureRenderer* structureRenderer,
         uint32_t frameIndex,
         const TerrainConfig& config
     );
@@ -43,7 +41,6 @@ private:
     std::unique_ptr<rhi::RHISampler> m_shadowSampler;
     std::unique_ptr<rhi::RHIPipeline> m_terrainShadowPipeline;
     std::unique_ptr<rhi::RHIPipeline> m_foliageShadowPipeline;
-    std::unique_ptr<rhi::RHIPipeline> m_structureShadowPipeline;
 
     std::array<glm::mat4, CASCADE_COUNT> m_lightSpaceMatrices{};
     glm::vec4 m_cascadeSplits{32.0f, 105.0f, 280.0f, 720.0f};

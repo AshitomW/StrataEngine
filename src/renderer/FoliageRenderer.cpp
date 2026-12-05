@@ -362,7 +362,6 @@ glm::vec3 FoliageRenderer::sampleExactNormal(glm::vec2 worldPos, const TerrainCo
 void FoliageRenderer::generateScatterForChunk(
     glm::vec2 chunkOrigin,
     const TerrainConfig& config,
-    const StructureHintFn& structureHintFn,
     std::vector<FoliageInstance>& outInstances
 ) {
     if (!config.showFoliage || config.foliageDensity <= 0.001f) return;
@@ -388,19 +387,6 @@ void FoliageRenderer::generateScatterForChunk(
         float localZ = distOffset(gen);
         glm::vec2 worldXZ = chunkOrigin + glm::vec2(localX, localZ);
 
-        FoliageSiteHint siteHint{};
-        if (structureHintFn) {
-            siteHint = structureHintFn(worldXZ);
-            if (siteHint.blocked) {
-                continue;
-            }
-            if (siteHint.preferredZone == 2) {
-                // Orchard row layout on 8m grid
-                worldXZ = glm::round(worldXZ / 8.0f) * 8.0f;
-                if (structureHintFn(worldXZ).blocked) continue;
-            }
-        }
-
         float height = sampleExactHeight(worldXZ, config);
         glm::vec3 normal = sampleExactNormal(worldXZ, config, height);
         float slope = 1.0f - glm::clamp(normal.y, 0.0f, 1.0f);
@@ -411,7 +397,7 @@ void FoliageRenderer::generateScatterForChunk(
         if (!nearWetlandBand && height < config.waterHeight + 0.45f) {
             continue;
         }
-        if (siteHint.preferredZone != 3 && height < config.waterHeight + 0.45f && effectiveBiome != 3u && effectiveBiome != 8u && effectiveBiome != 1u) {
+        if (height < config.waterHeight + 0.45f && effectiveBiome != 3u && effectiveBiome != 8u && effectiveBiome != 1u) {
             continue;
         }
 
@@ -420,13 +406,7 @@ void FoliageRenderer::generateScatterForChunk(
         float scale = distScale(gen);
         float autumnFlag = 0.0f;
 
-        if (siteHint.preferredZone == 2) {
-            // Structured orchard tree rows
-            if (slope > 0.32f || height < config.waterHeight + 0.6f) continue;
-            objType = (effectiveBiome == 3u) ? 2u : 1u;
-            scale = 0.92f + 0.16f * prob;
-            if (effectiveBiome == 7u) autumnFlag = 1.0f;
-        } else if (siteHint.preferredZone == 3 || (nearWetlandBand && prob < 0.55f && slope < 0.20f)) {
+        if (nearWetlandBand && prob < 0.45f && slope < 0.20f) {
             // Wetland & shoreline ecological band: reeds + mangroves
             if (effectiveBiome == 6u) {
                 if (prob > 0.25f) continue;
@@ -438,20 +418,6 @@ void FoliageRenderer::generateScatterForChunk(
                 objType = (prob < 0.26f) ? 8u : 10u; // Mangrove/willow + cattail reeds
                 scale *= (objType == 8u) ? 1.05f : 1.15f;
             }
-        } else if (siteHint.preferredZone == 1) {
-            // Dense forest structure zone: tall trees + lush ferns understory
-            if (slope > 0.48f) continue;
-            if (effectiveBiome == 3u) {
-                objType = (prob < 0.55f) ? 2u : 9u;
-            } else if (effectiveBiome == 8u) {
-                objType = (prob < 0.50f) ? 7u : ((prob < 0.78f) ? 1u : 9u);
-            } else if (effectiveBiome == 0u || effectiveBiome == 5u || effectiveBiome == 6u) {
-                objType = (prob < 0.68f) ? 0u : 9u;
-            } else {
-                objType = (prob < 0.58f) ? 1u : 9u;
-                if (effectiveBiome == 7u) autumnFlag = 1.0f;
-            }
-            scale *= 1.12f;
         } else if (effectiveBiome == 0u) { // Mountains
             if (relH > 0.70f) {
                 objType = 4u;
@@ -588,10 +554,6 @@ void FoliageRenderer::generateScatterForChunk(
             }
         }
 
-        if (siteHint.preferredZone == 4 && prob < 0.50f && (objType == 4u || objType == 5u)) {
-            scale *= 1.1f; // Weathered ruins rubble accents
-        }
-
         FoliageInstance inst{};
         float ySink = (objType == 8u || objType == 10u) ? 0.05f : 0.15f;
         inst.posScale = glm::vec4(worldXZ.x, height - ySink, worldXZ.y, scale);
@@ -602,8 +564,7 @@ void FoliageRenderer::generateScatterForChunk(
 
 void FoliageRenderer::updateInstances(
     const std::vector<glm::vec2>& chunkOrigins,
-    const TerrainConfig& config,
-    const StructureHintFn& structureHintFn
+    const TerrainConfig& config
 ) {
     for (size_t i = 0; i < NUM_MODELS; ++i) {
         m_instancesByType[i].clear();
@@ -611,8 +572,7 @@ void FoliageRenderer::updateInstances(
 
     ScatterKey scatterKey{
         config.seed, config.presetType, config.waterHeight, config.foliageDensity,
-        config.showFoliage, config.showStructures, config.structureDensity, config.structureCategoryMask,
-        config.amplitude, config.frequency, config.warpStrength, config.mountainPower
+        config.showFoliage, config.amplitude, config.frequency, config.warpStrength, config.mountainPower
     };
     if (!(scatterKey == m_cachedScatterKey)) {
         m_chunkCache.clear();
@@ -640,7 +600,7 @@ void FoliageRenderer::updateInstances(
         auto it = m_chunkCache.find(key);
         if (it == m_chunkCache.end()) {
             std::vector<FoliageInstance> chunkInstances;
-            generateScatterForChunk(origin, config, structureHintFn, chunkInstances);
+            generateScatterForChunk(origin, config, chunkInstances);
             it = m_chunkCache.emplace(key, std::move(chunkInstances)).first;
         }
         for (const auto& inst : it->second) {

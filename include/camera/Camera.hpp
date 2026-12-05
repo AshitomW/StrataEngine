@@ -9,7 +9,6 @@
 #include "core/EngineConstants.hpp"
 
 struct TerrainConfig;
-class StructureRenderer;
 class FoliageRenderer;
 
 enum class CameraMode {
@@ -40,15 +39,14 @@ public:
         float deltaTime,
         GLFWwindow* window,
         const TerrainConfig& config,
-        const StructureRenderer* structures,
         const FoliageRenderer* foliage
     );
     void onMouseMove(double xpos, double ypos);
     void setAspectRatio(float aspect);
 
     CameraMode getMode() const { return m_mode; }
-    void setMode(CameraMode mode, const TerrainConfig& config, const StructureRenderer* structures = nullptr);
-    void snapToGround(const TerrainConfig& config, const StructureRenderer* structures = nullptr);
+    void setMode(CameraMode mode, const TerrainConfig& config);
+    void snapToGround(const TerrainConfig& config);
     const PlayerState& getPlayerState() const { return m_playerState; }
 
     glm::mat4 getViewMatrix() const;

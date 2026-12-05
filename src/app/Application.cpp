@@ -228,8 +228,7 @@ void Application::keyCallback(GLFWwindow* window, int key, int, int action, int)
         app->m_config.playerMode = !app->m_config.playerMode;
         app->m_camera->setMode(
             app->m_config.playerMode ? CameraMode::Player : CameraMode::FreeFly,
-            app->m_config,
-            app->m_renderer->getStructureRenderer()
+            app->m_config
         );
     }
 
@@ -260,15 +259,15 @@ void Application::run() {
 
         CameraMode desiredMode = m_config.playerMode ? CameraMode::Player : CameraMode::FreeFly;
         if (m_camera->getMode() != desiredMode) {
-            m_camera->setMode(desiredMode, m_config, m_renderer->getStructureRenderer());
+            m_camera->setMode(desiredMode, m_config);
         }
         if (m_hudInfo.snapRequested) {
             m_hudInfo.snapRequested = false;
-            m_camera->snapToGround(m_config, m_renderer->getStructureRenderer());
+            m_camera->snapToGround(m_config);
         }
 
         if (m_camera->getMode() == CameraMode::Player) {
-            m_camera->updatePlayer(deltaTime, m_window, m_config, m_renderer->getStructureRenderer(), m_renderer->getFoliageRenderer());
+            m_camera->updatePlayer(deltaTime, m_window, m_config, m_renderer->getFoliageRenderer());
         } else {
             m_camera->update(deltaTime, m_window);
         }
@@ -298,7 +297,7 @@ int Application::runSmokeTest(int numFrames) {
     int rendered = 0;
     m_renderer->setSmokeTestMode(true);
     if (m_config.playerMode) {
-        m_camera->setMode(CameraMode::Player, m_config, m_renderer->getStructureRenderer());
+        m_camera->setMode(CameraMode::Player, m_config);
     }
 
     for (int i = 0; i < numFrames + 3 && rendered < numFrames; ++i) {
@@ -310,7 +309,7 @@ int Application::runSmokeTest(int numFrames) {
 
         m_config.advanceTime(0.016f);
         if (m_config.playerMode) {
-            m_camera->updatePlayer(0.016f, m_window, m_config, m_renderer->getStructureRenderer(), m_renderer->getFoliageRenderer());
+            m_camera->updatePlayer(0.016f, m_window, m_config, m_renderer->getFoliageRenderer());
         }
         m_chunkManager->updateCoordsAndLOD(m_camera->getPosition(), m_config);
         m_hudInfo.fps = 60.0f;

@@ -4,7 +4,6 @@
 #include "core/Frustum.hpp"
 #include "renderer/AtmosphereRenderer.hpp"
 #include "renderer/FoliageRenderer.hpp"
-#include "renderer/StructureRenderer.hpp"
 #include "renderer/GTAORenderer.hpp"
 #include "renderer/MaterialLibrary.hpp"
 #include "renderer/PrecipitationRenderer.hpp"
@@ -42,12 +41,9 @@ struct FoliageKey {
     int centerChunkZ = -9999;
     int radius = -1;
     bool showFoliage = true;
-    bool showStructures = true;
     uint32_t presetType = 9999;
     float waterHeight = -9999.0f;
     float foliageDensity = -1.0f;
-    float structureDensity = -1.0f;
-    uint32_t structureCategoryMask = 0;
     float amplitude = -1.0f;
     float frequency = -1.0f;
     float warpStrength = -1.0f;
@@ -59,12 +55,9 @@ struct FoliageKey {
             centerChunkZ == o.centerChunkZ &&
             radius == o.radius &&
             showFoliage == o.showFoliage &&
-            showStructures == o.showStructures &&
             presetType == o.presetType &&
             waterHeight == o.waterHeight &&
             foliageDensity == o.foliageDensity &&
-            structureDensity == o.structureDensity &&
-            structureCategoryMask == o.structureCategoryMask &&
             amplitude == o.amplitude &&
             frequency == o.frequency &&
             warpStrength == o.warpStrength &&
@@ -98,7 +91,6 @@ public:
 
     PluginManager& getPluginManager() { return *m_pluginManager; }
     ContentPackManager& getContentPackManager() { return *m_contentPackManager; }
-    const StructureRenderer* getStructureRenderer() const { return m_structureRenderer.get(); }
     const FoliageRenderer* getFoliageRenderer() const { return m_foliageRenderer.get(); }
 
 private:
@@ -117,7 +109,6 @@ private:
     std::unique_ptr<MaterialLibrary> m_materialLibrary;
     std::unique_ptr<GTAORenderer> m_gtaoRenderer;
     std::unique_ptr<FoliageRenderer> m_foliageRenderer;
-    std::unique_ptr<StructureRenderer> m_structureRenderer;
     std::unique_ptr<PrecipitationRenderer> m_precipitationRenderer;
     std::unique_ptr<WeatherSystem> m_weatherSystem;
     std::unique_ptr<SkyRenderer> m_skyRenderer;

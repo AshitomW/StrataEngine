@@ -1,6 +1,5 @@
 #include "camera/Camera.hpp"
 #include "terrain/TerrainNoiseCPU.hpp"
-#include "renderer/StructureRenderer.hpp"
 #include "renderer/FoliageRenderer.hpp"
 #include <algorithm>
 #include <cmath>
@@ -47,7 +46,7 @@ void Camera::update(float deltaTime, GLFWwindow* window) {
     }
 }
 
-void Camera::setMode(CameraMode mode, const TerrainConfig& config, const StructureRenderer* structures) {
+void Camera::setMode(CameraMode mode, const TerrainConfig& config) {
     if (m_mode == mode) return;
     m_mode = mode;
     m_verticalVelocity = 0.0f;
@@ -58,36 +57,28 @@ void Camera::setMode(CameraMode mode, const TerrainConfig& config, const Structu
     m_jumpWasDown = false;
     m_currentEyeHeight = 1.75f;
     if (m_mode == CameraMode::Player) {
-        snapToGround(config, structures);
+        snapToGround(config);
     }
 }
 
-void Camera::snapToGround(const TerrainConfig& config, const StructureRenderer* structures) {
+void Camera::snapToGround(const TerrainConfig& config) {
     glm::vec2 xz(m_position.x, m_position.z);
     float terrainY = TerrainNoiseCPU::sampleHeight(xz, config);
-    float deckY = -100000.0f;
-    bool onStruct = false;
-    glm::vec3 feetPos(xz.x, std::max(terrainY, config.waterHeight - 1.15f), xz.y);
-    if (structures && config.showStructures) {
-        structures->resolvePlayerCollision(feetPos, 0.45f, 4.0f, deckY, onStruct);
-    }
-    float floorY = std::max(terrainY, deckY);
-    if (!onStruct && floorY < config.waterHeight - 1.15f) {
+    float floorY = terrainY;
+    if (floorY < config.waterHeight - 1.15f) {
         floorY = config.waterHeight - 1.15f;
     }
-    feetPos.y = floorY;
     m_verticalVelocity = 0.0f;
-    m_position = glm::vec3(feetPos.x, feetPos.y + m_currentEyeHeight, feetPos.z);
+    m_position = glm::vec3(xz.x, floorY + m_currentEyeHeight, xz.y);
     m_playerState.grounded = true;
-    m_playerState.onStructure = onStruct;
-    m_playerState.groundHeight = std::max(terrainY, deckY);
+    m_playerState.onStructure = false;
+    m_playerState.groundHeight = terrainY;
 }
 
 void Camera::updatePlayer(
     float deltaTime,
     GLFWwindow* window,
     const TerrainConfig& config,
-    const StructureRenderer* structures,
     const FoliageRenderer* foliage
 ) {
     float dt = std::clamp(deltaTime, 0.0005f, 0.05f);
@@ -121,20 +112,14 @@ void Camera::updatePlayer(
     float terrainY = TerrainNoiseCPU::sampleHeight({feetPos.x, feetPos.z}, config);
     glm::vec3 terrainN = TerrainNoiseCPU::sampleNormal({feetPos.x, feetPos.z}, config);
 
-    float deckY = -100000.0f;
-    bool onStruct = false;
-    if (structures && config.showStructures) {
-        structures->resolvePlayerCollision(feetPos, 0.45f, 0.70f, deckY, onStruct);
-    }
-
-    float supportY = std::max(terrainY, deckY);
-    bool swimming = (!onStruct) && (config.showWater) && (feetPos.y < config.waterHeight - 1.05f) && (supportY < config.waterHeight - 1.05f);
+    float supportY = terrainY;
+    bool swimming = (config.showWater) && (feetPos.y < config.waterHeight - 1.05f) && (supportY < config.waterHeight - 1.05f);
 
     float targetSpeed = swimming ? 4.4f : (crouch ? 2.6f : (sprint ? 11.5f : 5.5f));
     glm::vec3 horizVel = moveDir * (moveLen > 1e-4f ? targetSpeed : 0.0f);
 
-    // Prevent climbing sheer vertical cliffs when not on a walkable bridge/stair/deck
-    if (!swimming && !onStruct && m_playerState.grounded && terrainN.y < 0.60f) {
+    // Prevent climbing sheer vertical cliffs
+    if (!swimming && m_playerState.grounded && terrainN.y < 0.60f) {
         glm::vec2 slopeXZ(terrainN.x, terrainN.z);
         float sLen = glm::length(slopeXZ);
         if (sLen > 1e-4f) {
@@ -153,12 +138,7 @@ void Camera::updatePlayer(
     feetPos.x += horizVel.x * dt;
     feetPos.z += horizVel.z * dt;
 
-    // Resolve horizontal collision with solid structures & tree trunks / boulders
-    if (structures && config.showStructures) {
-        deckY = -100000.0f;
-        onStruct = false;
-        structures->resolvePlayerCollision(feetPos, 0.45f, 0.70f, deckY, onStruct);
-    }
+    // Resolve horizontal collision with tree trunks & boulders
     if (foliage && config.showFoliage) {
         const auto& byType = foliage->getInstancesByType();
         for (size_t type = 0; type < byType.size(); ++type) {
@@ -182,14 +162,8 @@ void Camera::updatePlayer(
         }
     }
 
-    // Re-evaluate final support floor at post-collision XZ
-    terrainY = TerrainNoiseCPU::sampleHeight({feetPos.x, feetPos.z}, config);
-    deckY = -100000.0f;
-    onStruct = false;
-    if (structures && config.showStructures) {
-        structures->resolvePlayerCollision(feetPos, 0.45f, 0.70f, deckY, onStruct);
-    }
-    supportY = std::max(terrainY, deckY);
+    // Re-evaluate final terrain ground height at post-collision XZ
+    supportY = TerrainNoiseCPU::sampleHeight({feetPos.x, feetPos.z}, config);
 
     if (swimming) {
         float swimTargetY = config.waterHeight - 1.15f;
@@ -262,7 +236,7 @@ void Camera::updatePlayer(
     m_playerState.underwater = config.showWater && (m_position.y < config.waterHeight);
     m_playerState.crouching = crouch;
     m_playerState.sprinting = sprint && actualHorizSpeed > 0.5f;
-    m_playerState.onStructure = onStruct;
+    m_playerState.onStructure = false;
     m_playerState.speed = actualHorizSpeed;
     m_playerState.groundHeight = supportY;
 }

@@ -202,9 +202,8 @@ struct TerrainConfig {
     float fogMultiplier = 1.0f;
     float lightningFlash = 0.0f;
 
-    bool showStructures = true;
-    float structureDensity = 1.0f;
-    uint32_t structureCategoryMask = 0x3FFu; // Bits 0..9 for all 10 categories
+    bool showStructures = false;
+    float structureDensity = 0.0f;
 
     bool ssrEnabled = true;
     bool rtShadowsEnabled = false;

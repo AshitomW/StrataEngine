@@ -3,19 +3,10 @@
 #include "rhi/RHIDevice.hpp"
 #include "renderer/FrameContext.hpp"
 #include <array>
-#include <functional>
 #include <memory>
 #include <unordered_map>
 #include <vector>
 #include <glm/glm.hpp>
-
-struct FoliageSiteHint {
-    bool blocked = false;
-    float densityBoost = 1.0f;
-    int preferredZone = 0; // 0=none, 1=dense_forest, 2=orchard_row, 3=wetland, 4=ruins_moss, 5=settlement_edge
-};
-
-using StructureHintFn = std::function<FoliageSiteHint(glm::vec2 worldXZ)>;
 
 struct FoliageVertex {
     glm::vec3 pos;
@@ -46,8 +37,7 @@ public:
 
     void updateInstances(
         const std::vector<glm::vec2>& chunkOrigins,
-        const TerrainConfig& config,
-        const StructureHintFn& structureHintFn = nullptr
+        const TerrainConfig& config
     );
     void ensureFrameBuffersUploaded(rhi::RHIDevice& device, uint32_t frameIndex);
 
@@ -66,7 +56,6 @@ private:
     void generateScatterForChunk(
         glm::vec2 chunkOrigin,
         const TerrainConfig& config,
-        const StructureHintFn& structureHintFn,
         std::vector<FoliageInstance>& outInstances
     );
 
@@ -89,9 +78,6 @@ private:
         float waterHeight = -9999.0f;
         float foliageDensity = -1.0f;
         bool showFoliage = true;
-        bool showStructures = true;
-        float structureDensity = -1.0f;
-        uint32_t structureCategoryMask = 0;
         float amplitude = -1.0f;
         float frequency = -1.0f;
         float warpStrength = -1.0f;
@@ -100,8 +86,6 @@ private:
         bool operator==(const ScatterKey& o) const {
             return seed == o.seed && presetType == o.presetType && waterHeight == o.waterHeight &&
                 foliageDensity == o.foliageDensity && showFoliage == o.showFoliage &&
-                showStructures == o.showStructures && structureDensity == o.structureDensity &&
-                structureCategoryMask == o.structureCategoryMask &&
                 amplitude == o.amplitude && frequency == o.frequency &&
                 warpStrength == o.warpStrength && mountainPower == o.mountainPower;
         }
