@@ -40,22 +40,20 @@ Renderer::Renderer(rhi::RHIDevice& device, GLFWwindow* window, const std::string
     m_skyRenderer = std::make_unique<SkyRenderer>(device);
     m_volumetricRenderer = std::make_unique<VolumetricRenderer>(device, device.getSwapchainWidth(), device.getSwapchainHeight());
     m_waterRenderer = std::make_unique<WaterRenderer>(device);
+    m_rayTracingManager = std::make_unique<RayTracingManager>(device, device.getSwapchainWidth(), device.getSwapchainHeight(), *m_foliageRenderer);
 
     rhi::TextureDesc fallbackDesc{};
     fallbackDesc.width = 1;
     fallbackDesc.height = 1;
-    fallbackDesc.format = rhi::Format::RGBA16F;
-    fallbackDesc.usage = rhi::TextureUsage::Sampled | rhi::TextureUsage::Storage;
+    fallbackDesc.format = rhi::Format::RGBA8_UNORM;
+    fallbackDesc.usage = rhi::TextureUsage::Sampled | rhi::TextureUsage::TransferDst;
     m_blackFallbackTex = device.createTexture(fallbackDesc);
+    m_whiteFallbackTex = device.createTexture(fallbackDesc);
 
-    rhi::TextureDesc whiteDesc = fallbackDesc;
-    whiteDesc.format = rhi::Format::R16F;
-    m_whiteFallbackTex = device.createTexture(whiteDesc);
-
-    device.executeImmediateCompute([&](rhi::RHICommandList& cmd) {
-        cmd.textureBarrier(*m_blackFallbackTex, rhi::TextureLayout::Undefined, rhi::TextureLayout::ShaderReadOnly);
-        cmd.textureBarrier(*m_whiteFallbackTex, rhi::TextureLayout::Undefined, rhi::TextureLayout::ShaderReadOnly);
-    });
+    const uint8_t blackPx[4] = {0, 0, 0, 0};
+    const uint8_t whitePx[4] = {255, 255, 255, 255};
+    device.uploadTexture(*m_blackFallbackTex, blackPx, sizeof(blackPx), 0, 0);
+    device.uploadTexture(*m_whiteFallbackTex, whitePx, sizeof(whitePx), 0, 0);
 
     createScreenResources(device.getSwapchainWidth(), device.getSwapchainHeight());
     m_device.initImGui(window);
@@ -141,7 +139,7 @@ void Renderer::createPipelines() {
     ppDesc.hasDepth = false;
     ppDesc.usesUniformBuffer = true;
     ppDesc.usesStorageBuffer = false;
-    ppDesc.numSampledTextures = 5; // HdrColor, Bloom, AO, SceneDepth, GodRays
+    ppDesc.numSampledTextures = 7; // HdrColor, Bloom, AO, SceneDepth, GodRays, RTShadow, RTGI
     m_postProcessPipeline = m_device.createGraphicsPipeline(ppDesc);
 }
 
@@ -207,6 +205,9 @@ void Renderer::createScreenResources(uint32_t width, uint32_t height) {
     m_gtaoRenderer->resize(m_device, width, height);
     if (m_volumetricRenderer) {
         m_volumetricRenderer->resize(width, height);
+    }
+    if (m_rayTracingManager) {
+        m_rayTracingManager->resize(width, height);
     }
 }
 
@@ -516,6 +517,19 @@ void Renderer::drawImGui(const Camera& camera, ChunkManager& chunkManager, Terra
 
         if (ImGui::CollapsingHeader("Tracing, Volumetrics & Optimization", ImGuiTreeNodeFlags_DefaultOpen)) {
             ImGui::Checkbox("Screen-Space Water Reflections (SSR)", &config.ssrEnabled);
+            ImGui::Separator();
+            bool hwRT = m_device.supportsHardwareRayTracing();
+            ImGui::Text("Hardware Ray Tracing: %s", hwRT ? "Available (Inline Ray Query)" : "Unsupported (Software Fallback)");
+            if (!hwRT) ImGui::BeginDisabled();
+            ImGui::Checkbox("RT Soft Sun Shadows", &config.rtShadowsEnabled);
+            ImGui::Checkbox("Hybrid RT Water Reflections", &config.rtWaterReflectionsEnabled);
+            ImGui::Checkbox("RT 1-Bounce Terrain GI", &config.rtGIEnabled);
+            if (config.rtGIEnabled) {
+                ImGui::SliderFloat("RT GI Intensity", &config.rtGIIntensity, 0.0f, 2.0f, "%.2f");
+            }
+            if (!hwRT) ImGui::EndDisabled();
+
+            ImGui::Separator();
             ImGui::Checkbox("Volumetric God-Rays", &config.godRaysEnabled);
             if (config.godRaysEnabled) {
                 ImGui::SliderFloat("God-Rays Intensity", &config.godRaysIntensity, 0.0f, 1.5f, "%.2f");
@@ -640,6 +654,10 @@ bool Renderer::renderFrame(
 
     cmd->beginPassTimer("TerrainCompute");
     chunkManager.recordDirtyChunkCompute(*cmd, config, static_cast<uint32_t>(std::max(1, config.chunkBudgetPerFrame)));
+    if (m_rayTracingManager && m_rayTracingManager->isSupported() &&
+        (config.rtShadowsEnabled || config.rtWaterReflectionsEnabled || config.rtGIEnabled)) {
+        m_rayTracingManager->updateAccelerationStructures(*cmd, chunkManager, *m_foliageRenderer, camera.getPosition());
+    }
     cmd->endPassTimer();
 
     cmd->beginPassTimer("AtmosphereLUT");
@@ -731,7 +749,19 @@ bool Renderer::renderFrame(
         cmd->copyTexture(*m_sceneDepth, *m_opaqueDepthCopy);
         cmd->textureBarrier(*m_opaqueDepthCopy, rhi::TextureLayout::TransferDst, rhi::TextureLayout::ShaderReadOnly);
         cmd->textureBarrier(*m_sceneDepth, rhi::TextureLayout::TransferSrc, rhi::TextureLayout::DepthAttachment);
+
+        if (m_rayTracingManager && m_rayTracingManager->isSupported() && config.rtWaterReflectionsEnabled) {
+            cmd->beginPassTimer("RTWaterRefl");
+            m_rayTracingManager->dispatchWaterReflection(
+                *cmd, *m_opaqueDepthCopy, m_atmosphereRenderer->getSkyViewLUT(), m_currentUBO, config, frameIndex
+            );
+            cmd->endPassTimer();
+        }
     }
+
+    frame.rtWaterRefl = (m_rayTracingManager && m_rayTracingManager->isSupported() && config.rtWaterReflectionsEnabled)
+        ? m_rayTracingManager->getWaterReflTexture()
+        : m_blackFallbackTex.get();
 
     if (hasWaterPass || hasPrecipPass) {
         cmd->beginPassTimer("Water&Precip");
@@ -769,6 +799,14 @@ bool Renderer::renderFrame(
     m_volumetricRenderer->compute(*cmd, *m_sceneDepth, m_shadowRenderer->getShadowAtlas(), m_currentUBO, config, frameIndex);
     cmd->endPassTimer();
 
+    if (m_rayTracingManager && m_rayTracingManager->isSupported() && (config.rtShadowsEnabled || config.rtGIEnabled)) {
+        cmd->beginPassTimer("RayTracing");
+        m_rayTracingManager->dispatchShadowsAndGI(
+            *cmd, *m_sceneDepth, m_atmosphereRenderer->getSkyViewLUT(), m_currentUBO, config, frameIndex
+        );
+        cmd->endPassTimer();
+    }
+
     cmd->beginPassTimer("Bloom");
     runBloomPasses(*cmd, config);
     cmd->endPassTimer();
@@ -803,6 +841,14 @@ bool Renderer::renderFrame(
         ? m_volumetricRenderer->getGodRaysTexture()
         : *m_blackFallbackTex;
     cmd->bindTexture(4, godRaySrc, m_volumetricRenderer->getLinearSampler());
+    const rhi::RHITexture& rtShadowSrc = (m_rayTracingManager && m_rayTracingManager->isSupported() && config.rtShadowsEnabled)
+        ? *m_rayTracingManager->getShadowTexture()
+        : *m_whiteFallbackTex;
+    cmd->bindTexture(5, rtShadowSrc, *m_linearSampler);
+    const rhi::RHITexture& rtGISrc = (m_rayTracingManager && m_rayTracingManager->isSupported() && config.rtGIEnabled)
+        ? *m_rayTracingManager->getGITexture()
+        : *m_blackFallbackTex;
+    cmd->bindTexture(6, rtGISrc, *m_linearSampler);
     cmd->draw(3, 1, 0);
 
     m_pluginManager->dispatchHooks(STRATA_HOOK_POST_TONEMAP, pluginFrame);

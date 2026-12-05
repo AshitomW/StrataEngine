@@ -6,6 +6,13 @@ TerrainChunk::TerrainChunk(rhi::RHIDevice& device, int chunkX, int chunkZ)
     m_worldPos = glm::vec2(static_cast<float>(chunkX) * CHUNK_SIZE, static_cast<float>(chunkZ) * CHUNK_SIZE);
     size_t bufferSize = static_cast<size_t>(CHUNK_GRID_RES) * CHUNK_GRID_RES * sizeof(glm::vec4);
     m_ssboBuffer = device.createBuffer(bufferSize, rhi::BufferUsage::Storage, rhi::MemoryUsage::GpuOnly);
+    if (device.supportsHardwareRayTracing()) {
+        m_rtVertexBuffer = device.createBuffer(
+            bufferSize,
+            rhi::BufferUsage::Storage | rhi::BufferUsage::AccelerationStructureInput,
+            rhi::MemoryUsage::GpuOnly
+        );
+    }
 }
 
 void TerrainChunk::setCoord(int chunkX, int chunkZ) {
@@ -14,6 +21,7 @@ void TerrainChunk::setCoord(int chunkX, int chunkZ) {
         m_chunkZ = chunkZ;
         m_worldPos = glm::vec2(static_cast<float>(chunkX) * CHUNK_SIZE, static_cast<float>(chunkZ) * CHUNK_SIZE);
         m_needsRegeneration = true;
+        m_rtDirty = true;
     }
 }
 

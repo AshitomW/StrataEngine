@@ -1,0 +1,81 @@
+#version 460
+#extension GL_EXT_ray_query : require
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer RTParamsBuffer {
+    mat4 invViewProj;
+    vec4 cameraPos; // xyz, w: waterHeight
+    vec4 sunDir;    // xyz, w: frameIndex
+    vec4 sunColor;  // rgb, w: sunIntensity
+    vec4 params0;   // x: rtShadowsOn, y: rtWaterOn, z: rtGIOn, w: giIntensity
+} rt;
+
+layout(set = 0, binding = 1) uniform sampler2D uDepthTex;
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D outShadow;
+layout(set = 0, binding = 3) uniform accelerationStructureEXT uTLAS;
+
+float interleavedGradientNoise(vec2 pos) {
+    vec3 magic = vec3(0.06711056, 0.00583715, 52.9829189);
+    return fract(magic.z * fract(dot(pos, magic.xy)));
+}
+
+vec3 reconstructWorldPos(vec2 uv, float depth) {
+    vec2 ndc = uv * 2.0 - 1.0;
+    vec4 wp = rt.invViewProj * vec4(ndc, depth, 1.0);
+    return wp.xyz / max(wp.w, 1e-5);
+}
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(outShadow);
+    if (gid.x >= size.x || gid.y >= size.y) return;
+
+    if (rt.params0.x < 0.5 || rt.sunDir.y <= 0.02) {
+        imageStore(outShadow, gid, vec4(1.0));
+        return;
+    }
+
+    vec2 uv = (vec2(gid) + 0.5) / vec2(size);
+    float depth = textureLod(uDepthTex, uv, 0.0).r;
+    if (depth >= 0.9999) {
+        imageStore(outShadow, gid, vec4(1.0));
+        return;
+    }
+
+    vec3 worldPos = reconstructWorldPos(uv, depth);
+    vec2 texel = 1.0 / vec2(size);
+    float dR = textureLod(uDepthTex, uv + vec2(texel.x, 0.0), 0.0).r;
+    float dU = textureLod(uDepthTex, uv + vec2(0.0, texel.y), 0.0).r;
+    vec3 pR = reconstructWorldPos(uv + vec2(texel.x, 0.0), min(dR, 0.9999));
+    vec3 pU = reconstructWorldPos(uv + vec2(0.0, texel.y), min(dU, 0.9999));
+    vec3 N = normalize(cross(pR - worldPos, pU - worldPos));
+    if (dot(N, rt.cameraPos.xyz - worldPos) < 0.0) N = -N;
+
+    vec3 L = normalize(rt.sunDir.xyz);
+    vec3 upRef = (abs(L.y) < 0.99) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    vec3 T = normalize(cross(upRef, L));
+    vec3 B = cross(L, T);
+
+    // Jittered solar disc cone (~0.53 deg radius -> soft penumbras)
+    float r1 = interleavedGradientNoise(vec2(gid) + rt.sunDir.w * 7.13);
+    float r2 = interleavedGradientNoise(vec2(gid.yx) + rt.sunDir.w * 11.37 + 19.0);
+    float ang = r1 * 6.2831853;
+    float rad = sqrt(r2) * 0.012;
+    vec3 rayDir = normalize(L + (T * cos(ang) + B * sin(ang)) * rad);
+
+    float camDist = length(rt.cameraPos.xyz - worldPos);
+    float bias = clamp(0.18 + camDist * 0.0018, 0.18, 2.5);
+    vec3 origin = worldPos + N * bias;
+
+    rayQueryEXT rq;
+    rayQueryInitializeEXT(
+        rq, uTLAS,
+        gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT,
+        0xFF, origin, 0.05, rayDir, 1800.0
+    );
+    while (rayQueryProceedEXT(rq)) {}
+
+    float vis = (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT) ? 1.0 : 0.0;
+    imageStore(outShadow, gid, vec4(vis, vis, vis, 1.0));
+}

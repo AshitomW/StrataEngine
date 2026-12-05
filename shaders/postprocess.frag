@@ -31,6 +31,8 @@ layout(set = 2, binding = 1) uniform sampler2D uBloomTex;
 layout(set = 2, binding = 2) uniform sampler2D uAoTex;
 layout(set = 2, binding = 3) uniform sampler2D uSceneDepth;
 layout(set = 2, binding = 4) uniform sampler2D uGodRaysTex;
+layout(set = 2, binding = 5) uniform sampler2D uRTShadowTex;
+layout(set = 2, binding = 6) uniform sampler2D uRTGITex;
 
 vec3 agxDefaultContrastApprox(vec3 x) {
     vec3 x2 = x * x;
@@ -96,6 +98,17 @@ void main() {
     float depth = texture(uSceneDepth, sampleUV).r;
     float ao = (depth < 0.9999) ? mix(1.0, texture(uAoTex, sampleUV).r, clamp(ubo.shadowParams.z, 0.0, 1.0)) : 1.0;
     vec3 godRays = texture(uGodRaysTex, sampleUV).rgb * max(ubo.tracingParams.y, 0.0);
+    float rtShadow = texture(uRTShadowTex, sampleUV).r;
+    vec3 rtGI = texture(uRTGITex, sampleUV).rgb;
+
+    if (depth < 0.9999 && !underwater) {
+        vec2 ndcS = sampleUV * 2.0 - 1.0;
+        vec4 vpS = ubo.invProj * vec4(ndcS, depth, 1.0);
+        float vDist = length(vpS.xyz / max(vpS.w, 1e-5));
+        float longRange = (ubo.shadowParams.x <= 0.001) ? 1.0 : smoothstep(140.0, 260.0, vDist);
+        hdr *= mix(1.0, mix(0.45, 1.0, rtShadow), longRange);
+        hdr += rtGI;
+    }
 
     hdr = hdr * ao + godRays;
 

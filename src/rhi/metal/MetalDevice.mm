@@ -373,6 +373,22 @@ public:
     std::array<int32_t, MAX_TEX_SLOTS> compSampSlot{};
 };
 
+class MetalRHIBottomLevelAS final : public RHIBottomLevelAS {
+public:
+    id<MTLAccelerationStructure> as = nil;
+    id<MTLBuffer> scratch = nil;
+    MTLPrimitiveAccelerationStructureDescriptor* desc = nil;
+};
+
+class MetalRHITopLevelAS final : public RHITopLevelAS {
+public:
+    id<MTLAccelerationStructure> as = nil;
+    id<MTLBuffer> scratch = nil;
+    id<MTLBuffer> instanceBuffer = nil;
+    uint32_t maxInstances = 0;
+    std::vector<id<MTLAccelerationStructure>> referencedBLASes;
+};
+
 class MetalRHICommandList final : public RHICommandList {
 public:
     MetalRHICommandList(id<MTLCommandBuffer> cmdBuf, MTLRenderPassDescriptor* rpDesc, std::vector<GpuPassTiming>* passTimingsOut = nullptr)
@@ -472,6 +488,10 @@ public:
             [m_renderEncoder endEncoding];
             m_renderEncoder = nil;
         }
+        if (m_accelEncoder) {
+            [m_accelEncoder endEncoding];
+            m_accelEncoder = nil;
+        }
         if (!m_computeEncoder) {
             m_computeEncoder = [m_cmdBuf computeCommandEncoder];
         }
@@ -553,6 +573,103 @@ public:
         if (ts >= 0) {
             [m_computeEncoder setTexture:mtlTex.getMipView(mipLevel) atIndex:static_cast<NSUInteger>(ts)];
         }
+    }
+
+    void bindAccelerationStructure(uint32_t slot, const RHITopLevelAS& tlas) override {
+        (void)slot;
+        if (!m_computeEncoder || !m_currentPipeline || m_currentPipeline->compAsSlot < 0) return;
+        const auto& mtlTlas = static_cast<const MetalRHITopLevelAS&>(tlas);
+        if (!mtlTlas.as) return;
+        [m_computeEncoder setAccelerationStructure:mtlTlas.as
+                                     atBufferIndex:static_cast<NSUInteger>(m_currentPipeline->compAsSlot)];
+        for (id<MTLAccelerationStructure> blas : mtlTlas.referencedBLASes) {
+            if (blas) {
+                [m_computeEncoder useResource:blas usage:MTLResourceUsageRead];
+            }
+        }
+    }
+
+    void buildBLAS(RHIBottomLevelAS& blas, const BLASDesc& desc) override {
+        if (!desc.vertexBuffer || !desc.indexBuffer) return;
+        auto& mtlBlas = static_cast<MetalRHIBottomLevelAS&>(blas);
+        const auto& vBuf = static_cast<const MetalRHIBuffer&>(*desc.vertexBuffer);
+        const auto& iBuf = static_cast<const MetalRHIBuffer&>(*desc.indexBuffer);
+
+        if (m_renderEncoder) { [m_renderEncoder endEncoding]; m_renderEncoder = nil; }
+        if (m_computeEncoder) { [m_computeEncoder endEncoding]; m_computeEncoder = nil; }
+        if (!m_accelEncoder) {
+            m_accelEncoder = [m_cmdBuf accelerationStructureCommandEncoder];
+        }
+
+        auto* geom = static_cast<MTLAccelerationStructureTriangleGeometryDescriptor*>(mtlBlas.desc.geometryDescriptors[0]);
+        geom.vertexBuffer = vBuf.getMTLBuffer();
+        geom.vertexBufferOffset = desc.vertexOffset;
+        geom.vertexStride = desc.vertexStride;
+        geom.indexBuffer = iBuf.getMTLBuffer();
+        geom.indexBufferOffset = desc.firstIndex * sizeof(uint32_t);
+        geom.indexType = MTLIndexTypeUInt32;
+        geom.triangleCount = desc.indexCount / 3;
+
+        [m_accelEncoder buildAccelerationStructure:mtlBlas.as
+                                        descriptor:mtlBlas.desc
+                                     scratchBuffer:mtlBlas.scratch
+                               scratchBufferOffset:0];
+    }
+
+    void buildTLAS(RHITopLevelAS& tlas, const std::vector<TLASInstance>& instances) override {
+        auto& mtlTlas = static_cast<MetalRHITopLevelAS&>(tlas);
+        uint32_t count = std::min(static_cast<uint32_t>(instances.size()), mtlTlas.maxInstances);
+        if (count == 0) return;
+
+        if (m_renderEncoder) { [m_renderEncoder endEncoding]; m_renderEncoder = nil; }
+        if (m_computeEncoder) { [m_computeEncoder endEncoding]; m_computeEncoder = nil; }
+        if (!m_accelEncoder) {
+            m_accelEncoder = [m_cmdBuf accelerationStructureCommandEncoder];
+        }
+
+        auto* dst = static_cast<MTLAccelerationStructureInstanceDescriptor*>([mtlTlas.instanceBuffer contents]);
+        mtlTlas.referencedBLASes.clear();
+        NSMutableArray<id<MTLAccelerationStructure>>* uniqueBLASes = [NSMutableArray array];
+        std::unordered_map<const void*, uint32_t> blasToIdx;
+
+        for (uint32_t i = 0; i < count; ++i) {
+            const auto& src = instances[i];
+            const auto& mtlBlas = static_cast<const MetalRHIBottomLevelAS&>(*src.blas);
+            const void* key = (__bridge const void*)mtlBlas.as;
+            uint32_t blasIdx = 0;
+            auto it = blasToIdx.find(key);
+            if (it == blasToIdx.end()) {
+                blasIdx = static_cast<uint32_t>(mtlTlas.referencedBLASes.size());
+                blasToIdx[key] = blasIdx;
+                mtlTlas.referencedBLASes.push_back(mtlBlas.as);
+                [uniqueBLASes addObject:mtlBlas.as];
+            } else {
+                blasIdx = it->second;
+            }
+
+            MTLAccelerationStructureInstanceDescriptor d{};
+            const float* m = src.transform3x4;
+            d.transformationMatrix.columns[0] = MTLPackedFloat3Make(m[0], m[4], m[8]);
+            d.transformationMatrix.columns[1] = MTLPackedFloat3Make(m[1], m[5], m[9]);
+            d.transformationMatrix.columns[2] = MTLPackedFloat3Make(m[2], m[6], m[10]);
+            d.transformationMatrix.columns[3] = MTLPackedFloat3Make(m[3], m[7], m[11]);
+            d.options = MTLAccelerationStructureInstanceOptionOpaque | MTLAccelerationStructureInstanceOptionDisableTriangleCulling;
+            d.mask = src.mask;
+            d.intersectionFunctionTableOffset = 0;
+            d.accelerationStructureIndex = blasIdx;
+            dst[i] = d;
+        }
+
+        MTLInstanceAccelerationStructureDescriptor* tlasDesc = [MTLInstanceAccelerationStructureDescriptor descriptor];
+        tlasDesc.instancedAccelerationStructures = uniqueBLASes;
+        tlasDesc.instanceDescriptorBuffer = mtlTlas.instanceBuffer;
+        tlasDesc.instanceDescriptorStride = sizeof(MTLAccelerationStructureInstanceDescriptor);
+        tlasDesc.instanceCount = count;
+
+        [m_accelEncoder buildAccelerationStructure:mtlTlas.as
+                                        descriptor:tlasDesc
+                                     scratchBuffer:mtlTlas.scratch
+                               scratchBufferOffset:0];
     }
 
     void pushConstants(ShaderStage stages, const void* data, size_t size) override {
@@ -699,6 +816,10 @@ public:
             [m_computeEncoder endEncoding];
             m_computeEncoder = nil;
         }
+        if (m_accelEncoder) {
+            [m_accelEncoder endEncoding];
+            m_accelEncoder = nil;
+        }
     }
 
     id<MTLCommandBuffer> getCommandBuffer() const { return m_cmdBuf; }
@@ -729,6 +850,7 @@ private:
     MTLRenderPassDescriptor* m_rpDesc = nil;
     id<MTLRenderCommandEncoder> m_renderEncoder = nil;
     id<MTLComputeCommandEncoder> m_computeEncoder = nil;
+    id<MTLAccelerationStructureCommandEncoder> m_accelEncoder = nil;
     id<MTLBuffer> m_boundIndexBuffer = nil;
     const MetalRHIPipeline* m_currentPipeline = nullptr;
     std::vector<GpuPassTiming>* m_passTimingsOut = nullptr;
@@ -1134,6 +1256,58 @@ std::unique_ptr<RHIPipeline> MetalDevice::createComputePipeline(const ComputePip
     }
 
     return pipe;
+}
+
+std::unique_ptr<RHIBottomLevelAS> MetalDevice::createBLAS(const BLASDesc& desc) {
+    if (!supportsHardwareRayTracing() || !desc.vertexBuffer || !desc.indexBuffer) {
+        return nullptr;
+    }
+    const auto& vBuf = static_cast<const MetalRHIBuffer&>(*desc.vertexBuffer);
+    const auto& iBuf = static_cast<const MetalRHIBuffer&>(*desc.indexBuffer);
+
+    MTLAccelerationStructureTriangleGeometryDescriptor* geom = [MTLAccelerationStructureTriangleGeometryDescriptor descriptor];
+    geom.vertexBuffer = vBuf.getMTLBuffer();
+    geom.vertexBufferOffset = desc.vertexOffset;
+    geom.vertexStride = desc.vertexStride;
+    geom.vertexFormat = MTLAttributeFormatFloat3;
+    geom.indexBuffer = iBuf.getMTLBuffer();
+    geom.indexBufferOffset = desc.firstIndex * sizeof(uint32_t);
+    geom.indexType = MTLIndexTypeUInt32;
+    geom.triangleCount = desc.indexCount / 3;
+    geom.opaque = YES;
+
+    MTLPrimitiveAccelerationStructureDescriptor* asDesc = [MTLPrimitiveAccelerationStructureDescriptor descriptor];
+    asDesc.geometryDescriptors = @[geom];
+    if (desc.allowUpdate) {
+        asDesc.usage = MTLAccelerationStructureUsageRefit;
+    }
+
+    MTLAccelerationStructureSizes sizes = [m_impl->device accelerationStructureSizesWithDescriptor:asDesc];
+    auto blas = std::make_unique<MetalRHIBottomLevelAS>();
+    blas->desc = asDesc;
+    blas->as = [m_impl->device newAccelerationStructureWithSize:sizes.accelerationStructureSize];
+    blas->scratch = [m_impl->device newBufferWithLength:std::max<NSUInteger>(256, sizes.buildScratchBufferSize)
+                                                options:MTLResourceStorageModePrivate];
+    return blas;
+}
+
+std::unique_ptr<RHITopLevelAS> MetalDevice::createTLAS(uint32_t maxInstances) {
+    if (!supportsHardwareRayTracing() || maxInstances == 0) {
+        return nullptr;
+    }
+    MTLInstanceAccelerationStructureDescriptor* tlasDesc = [MTLInstanceAccelerationStructureDescriptor descriptor];
+    tlasDesc.instanceCount = maxInstances;
+    tlasDesc.instanceDescriptorStride = sizeof(MTLAccelerationStructureInstanceDescriptor);
+
+    MTLAccelerationStructureSizes sizes = [m_impl->device accelerationStructureSizesWithDescriptor:tlasDesc];
+    auto tlas = std::make_unique<MetalRHITopLevelAS>();
+    tlas->maxInstances = maxInstances;
+    tlas->as = [m_impl->device newAccelerationStructureWithSize:sizes.accelerationStructureSize];
+    tlas->scratch = [m_impl->device newBufferWithLength:std::max<NSUInteger>(256, sizes.buildScratchBufferSize)
+                                                options:MTLResourceStorageModePrivate];
+    tlas->instanceBuffer = [m_impl->device newBufferWithLength:sizeof(MTLAccelerationStructureInstanceDescriptor) * maxInstances
+                                                       options:MTLResourceStorageModeShared];
+    return tlas;
 }
 
 RHICommandList* MetalDevice::beginFrame(GLFWwindow* window, uint32_t& outFrameIndex) {

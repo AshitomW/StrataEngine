@@ -206,6 +206,10 @@ struct TerrainConfig {
     float structureDensity = 0.0f;
 
     bool ssrEnabled = true;
+    bool rtShadowsEnabled = false;
+    bool rtWaterReflectionsEnabled = false;
+    bool rtGIEnabled = false;
+    float rtGIIntensity = 0.85f;
     bool godRaysEnabled = true;
     float godRaysIntensity = 0.55f;
     bool cdlodMorph = true;

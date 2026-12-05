@@ -38,6 +38,9 @@ public:
     std::unique_ptr<RHIPipeline> createGraphicsPipeline(const GraphicsPipelineDesc& desc) override;
     std::unique_ptr<RHIPipeline> createComputePipeline(const ComputePipelineDesc& desc) override;
 
+    std::unique_ptr<RHIBottomLevelAS> createBLAS(const BLASDesc& desc) override;
+    std::unique_ptr<RHITopLevelAS> createTLAS(uint32_t maxInstances) override;
+
     RHICommandList* beginFrame(GLFWwindow* window, uint32_t& outFrameIndex) override;
     void endFrame(GLFWwindow* window) override;
 

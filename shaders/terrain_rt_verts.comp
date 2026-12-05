@@ -1,0 +1,29 @@
+#version 450
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer TerrainSSBO {
+    vec4 data[];
+} inTerrain;
+
+layout(std430, set = 0, binding = 1) writeonly buffer RTVerts {
+    vec4 verts[];
+} outVerts;
+
+layout(push_constant) uniform RTVertPC {
+    vec4 chunkOffset; // x: originX, y: originZ, z: cellSize, w: gridRes
+} pc;
+
+void main() {
+    uint x = gl_GlobalInvocationID.x;
+    uint z = gl_GlobalInvocationID.y;
+    uint res = uint(pc.chunkOffset.w);
+    if (x >= res || z >= res) return;
+
+    uint idx = z * res + x;
+    float h = inTerrain.data[idx].x;
+    float wx = pc.chunkOffset.x + float(x) * pc.chunkOffset.z;
+    float wz = pc.chunkOffset.y + float(z) * pc.chunkOffset.z;
+
+    outVerts.verts[idx] = vec4(wx, h, wz, 1.0);
+}

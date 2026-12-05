@@ -44,6 +44,12 @@ public:
     void recordRenderCommands(const FrameContext& frame);
     void recordShadowCommands(rhi::RHICommandList& cmd, uint32_t frameIndex, uint32_t cascadeIndex);
 
+    const rhi::RHIBuffer& getVertexBuffer() const { return *m_vertexBuffer; }
+    uint32_t getVertexCount() const { return m_vertexCount; }
+    const rhi::RHIBuffer& getIndexBuffer() const { return *m_indexBuffer; }
+    const std::vector<ModelMesh>& getModelMeshes() const { return m_modelMeshes; }
+    const std::vector<std::vector<FoliageInstance>>& getInstancesByType() const { return m_instancesByType; }
+
 private:
     void createModels(rhi::RHIDevice& device);
     void createPipeline(rhi::RHIDevice& device);
@@ -60,6 +66,7 @@ private:
     std::unique_ptr<rhi::RHIPipeline> m_pipeline;
     std::unique_ptr<rhi::RHIBuffer> m_vertexBuffer;
     std::unique_ptr<rhi::RHIBuffer> m_indexBuffer;
+    uint32_t m_vertexCount = 0;
 
     std::vector<ModelMesh> m_modelMeshes;
 

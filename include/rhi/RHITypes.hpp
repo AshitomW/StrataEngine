@@ -213,10 +213,36 @@ struct ComputePipelineDesc {
     uint32_t numUniformBuffers = 0;
     uint32_t numSampledTextures = 0;
     uint32_t numStorageTextures = 0;
+    bool usesAccelerationStructure = false;
     uint32_t pushConstantSize = 0;
     uint32_t localSizeX = 16;
     uint32_t localSizeY = 16;
     uint32_t localSizeZ = 1;
+};
+
+class RHIBuffer;
+class RHIBottomLevelAS;
+
+struct BLASDesc {
+    const RHIBuffer* vertexBuffer = nullptr;
+    uint32_t vertexCount = 0;
+    uint32_t vertexStride = 16;
+    uint32_t vertexOffset = 0;
+    const RHIBuffer* indexBuffer = nullptr;
+    uint32_t indexCount = 0;
+    uint32_t firstIndex = 0;
+    bool allowUpdate = false;
+};
+
+struct TLASInstance {
+    const RHIBottomLevelAS* blas = nullptr;
+    float transform3x4[12] = {
+        1.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f
+    };
+    uint32_t customIndex = 0;
+    uint32_t mask = 0xFF;
 };
 
 struct ClearColor {

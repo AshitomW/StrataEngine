@@ -7,6 +7,7 @@
 #include "renderer/GTAORenderer.hpp"
 #include "renderer/MaterialLibrary.hpp"
 #include "renderer/PrecipitationRenderer.hpp"
+#include "renderer/RayTracingManager.hpp"
 #include "renderer/ShadowRenderer.hpp"
 #include "renderer/SkyRenderer.hpp"
 #include "renderer/VolumetricRenderer.hpp"
@@ -107,6 +108,7 @@ private:
     std::unique_ptr<SkyRenderer> m_skyRenderer;
     std::unique_ptr<VolumetricRenderer> m_volumetricRenderer;
     std::unique_ptr<WaterRenderer> m_waterRenderer;
+    std::unique_ptr<RayTracingManager> m_rayTracingManager;
     std::unique_ptr<PluginManager> m_pluginManager;
     std::unique_ptr<ContentPackManager> m_contentPackManager;
     GlobalUBO m_currentUBO{};

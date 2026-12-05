@@ -38,6 +38,10 @@ public:
     int getCenterChunkZ() const { return m_centerChunkZ; }
 
     const std::vector<glm::vec2>& getChunkOrigins() const { return m_chunkOrigins; }
+    std::vector<TerrainChunk>& getChunks() { return m_chunks; }
+    const std::vector<TerrainChunk>& getChunks() const { return m_chunks; }
+    const rhi::RHIBuffer& getLODIndexBuffer(uint32_t lod) const { return *m_lodIndexBuffers[lod]; }
+    uint32_t getLODIndexCount(uint32_t lod) const { return m_lodIndexCounts[lod]; }
 
 private:
     void createLODIndexBuffers(rhi::RHIDevice& device);

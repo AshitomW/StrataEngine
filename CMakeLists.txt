@@ -60,9 +60,11 @@ set(SHADERS
     postprocess.frag
     precipitation.vert
     precipitation.frag
+    rt_denoise.comp
     shadow_terrain.vert
     shadow_foliage.vert
     terrain.comp
+    terrain_rt_verts.comp
     terrain.vert
     terrain.frag
     volumetric_rays.comp
@@ -107,6 +109,38 @@ foreach(SHADER ${SHADERS})
 endforeach()
 add_custom_target(shaders ALL DEPENDS ${SHADER_OUTPUTS})
 
+set(RT_SHADERS
+    rt_shadows.comp
+    rt_water_refl.comp
+    rt_gi.comp
+)
+
+set(RT_SHADER_OUTPUTS "")
+foreach(SHADER ${RT_SHADERS})
+    set(SPV_FILE ${SHADER_BIN}/${SHADER}.spv)
+    add_custom_command(
+        OUTPUT ${SPV_FILE}
+        COMMAND ${GLSLC} --target-env=vulkan1.2 ${SHADER_SRC}/${SHADER} -o ${SPV_FILE}
+        DEPENDS ${SHADER_SRC}/${SHADER}
+        COMMENT "Compiling RT shader ${SHADER} -> SPIR-V (vk1.2)"
+    )
+    list(APPEND RT_SHADER_OUTPUTS ${SPV_FILE})
+
+    if(ENABLE_METAL)
+        set(MSL_FILE ${SHADER_BIN}/${SHADER}.metal)
+        set(MAP_FILE ${SHADER_BIN}/${SHADER}.metal.map)
+        add_custom_command(
+            OUTPUT ${MSL_FILE} ${MAP_FILE}
+            COMMAND ${SPIRV_CROSS} ${SPV_FILE} --msl --msl-version 30000 --output ${MSL_FILE}
+            COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/gen_metal_map.py ${SPIRV_CROSS} ${SPV_FILE} ${MAP_FILE} ${MSL_FILE}
+            DEPENDS ${SPV_FILE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/gen_metal_map.py
+            COMMENT "Cross-compiling RT shader ${SHADER}.spv -> MSL 3.0 + binding map"
+        )
+        list(APPEND RT_SHADER_OUTPUTS ${MSL_FILE} ${MAP_FILE})
+    endif()
+endforeach()
+add_custom_target(rt_shaders ALL DEPENDS ${RT_SHADER_OUTPUTS})
+
 # Dear ImGui static library
 set(IMGUI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/vendor/imgui)
 set(IMGUI_SOURCES
@@ -149,6 +183,7 @@ set(ENGINE_SOURCES
     src/renderer/MaterialLibrary.cpp
     src/renderer/TextureLoader.cpp
     src/renderer/PrecipitationRenderer.cpp
+    src/renderer/RayTracingManager.cpp
     src/renderer/Renderer.cpp
     src/renderer/ShadowRenderer.cpp
     src/renderer/SkyRenderer.cpp
@@ -180,7 +215,7 @@ if(ENABLE_METAL)
 endif()
 
 add_executable(strata ${ENGINE_SOURCES})
-add_dependencies(strata shaders)
+add_dependencies(strata shaders rt_shaders)
 
 target_include_directories(strata PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include

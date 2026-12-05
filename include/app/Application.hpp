@@ -26,6 +26,8 @@ public:
 
     void run();
     int runSmokeTest(int numFrames = 5);
+    TerrainConfig& getConfig() { return m_config; }
+    bool supportsHardwareRT() const { return m_device && m_device->supportsHardwareRayTracing(); }
 
 private:
     void initWindow();

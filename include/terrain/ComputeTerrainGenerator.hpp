@@ -19,4 +19,6 @@ public:
 
 private:
     std::unique_ptr<rhi::RHIPipeline> m_pipeline;
+    std::unique_ptr<rhi::RHIPipeline> m_rtVertsPipeline;
+    bool m_rtEnabled = false;
 };

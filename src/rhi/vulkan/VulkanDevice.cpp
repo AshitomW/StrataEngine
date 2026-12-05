@@ -71,7 +71,7 @@ VkShaderStageFlags toVkShaderStages(ShaderStage stages) {
     return flags;
 }
 
-VkBufferUsageFlags toVkBufferUsage(BufferUsage usage) {
+VkBufferUsageFlags toVkBufferUsage(BufferUsage usage, bool rtSupported) {
     VkBufferUsageFlags flags = 0;
     if (hasFlag(usage, BufferUsage::Vertex))      flags |= VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
     if (hasFlag(usage, BufferUsage::Index))       flags |= VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
@@ -80,6 +80,14 @@ VkBufferUsageFlags toVkBufferUsage(BufferUsage usage) {
     if (hasFlag(usage, BufferUsage::Indirect))    flags |= VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
     if (hasFlag(usage, BufferUsage::TransferSrc)) flags |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
     if (hasFlag(usage, BufferUsage::TransferDst)) flags |= VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    if (rtSupported) {
+        if (hasFlag(usage, BufferUsage::AccelerationStructureInput)) {
+            flags |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
+        }
+        if (hasFlag(usage, BufferUsage::AccelerationStructureStorage)) {
+            flags |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+        }
+    }
     return flags;
 }
 
@@ -164,7 +172,7 @@ VulkanRHIBuffer::VulkanRHIBuffer(
     VkDescriptorSetLayout uboLayout,
     VkDescriptorSetLayout ssboLayout
 ) : m_device(context.getDevice()), m_pool(descriptorPool) {
-    m_buffer.create(context, static_cast<VkDeviceSize>(size), toVkBufferUsage(usage), toVkMemoryProps(memUsage));
+    m_buffer.create(context, static_cast<VkDeviceSize>(size), toVkBufferUsage(usage, context.supportsHardwareRayTracing()), toVkMemoryProps(memUsage));
 
     auto allocAndUpdate = [&](VkDescriptorSetLayout layout, VkDescriptorType type) -> VkDescriptorSet {
         VkDescriptorSetAllocateInfo allocInfo{};
@@ -323,6 +331,25 @@ VulkanRHISampler::~VulkanRHISampler() {
     }
 }
 
+VulkanRHIBottomLevelAS::~VulkanRHIBottomLevelAS() {
+    if (handle != VK_NULL_HANDLE && destroyFn && device != VK_NULL_HANDLE) {
+        destroyFn(device, handle, nullptr);
+        handle = VK_NULL_HANDLE;
+    }
+    scratchBuffer.destroy();
+    storageBuffer.destroy();
+}
+
+VulkanRHITopLevelAS::~VulkanRHITopLevelAS() {
+    if (handle != VK_NULL_HANDLE && destroyFn && device != VK_NULL_HANDLE) {
+        destroyFn(device, handle, nullptr);
+        handle = VK_NULL_HANDLE;
+    }
+    instanceBuffer.destroy();
+    scratchBuffer.destroy();
+    storageBuffer.destroy();
+}
+
 void VulkanRHICommandList::beginRenderPass(const RenderPassDesc& desc) {
     bool isSwapchainPass = (desc.colorTargetCount == 0 && desc.colorTarget == nullptr && desc.depthTarget == nullptr);
     if (isSwapchainPass) {
@@ -461,7 +488,8 @@ void VulkanRHICommandList::bindComputePipeline(const RHIPipeline& pipeline) {
     m_boundStorageBuffers.fill({});
     m_boundTextures.fill({});
     m_boundStorageImages.fill({});
-    m_descriptorsDirty = (vkPipe.numSampledTextures > 0 || vkPipe.numStorageTextures > 0);
+    m_boundTLAS = nullptr;
+    m_descriptorsDirty = (vkPipe.numStorageBuffers > 1 || vkPipe.numSampledTextures > 0 || vkPipe.numStorageTextures > 0 || vkPipe.usesAccelerationStructure);
     vkCmdBindPipeline(m_cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vkPipe.pipeline.get());
 }
 
@@ -477,7 +505,7 @@ void VulkanRHICommandList::bindUniformBuffer(uint32_t slot, const RHIBuffer& buf
 void VulkanRHICommandList::bindStorageBuffer(uint32_t slot, const RHIBuffer& buffer) {
     if (!m_currentPipeline) return;
     const auto& vkBuf = static_cast<const VulkanRHIBuffer&>(buffer);
-    if (m_currentPipeline->isCompute && (m_currentPipeline->numSampledTextures > 0 || m_currentPipeline->numStorageTextures > 0)) {
+    if (m_currentPipeline->isCompute && (m_currentPipeline->numStorageBuffers > 1 || m_currentPipeline->numSampledTextures > 0 || m_currentPipeline->numStorageTextures > 0 || m_currentPipeline->usesAccelerationStructure)) {
         if (slot < MAX_BOUND_SLOTS) {
             m_boundStorageBuffers[slot] = &vkBuf;
             m_descriptorsDirty = true;
@@ -518,6 +546,123 @@ void VulkanRHICommandList::bindStorageTextureMip(uint32_t slot, const RHITexture
     const auto& vkTex = static_cast<const VulkanRHITexture&>(texture);
     m_boundStorageImages[slot] = {true, vkTex.getMipView(mipLevel)};
     m_descriptorsDirty = true;
+}
+
+void VulkanRHICommandList::bindAccelerationStructure(uint32_t slot, const RHITopLevelAS& tlas) {
+    m_boundTLAS = static_cast<const VulkanRHITopLevelAS*>(&tlas);
+    m_boundTLASSlot = slot;
+    m_descriptorsDirty = true;
+}
+
+void VulkanRHICommandList::buildBLAS(RHIBottomLevelAS& blas, const BLASDesc& desc) {
+    const auto& ctx = m_device.getContext();
+    if (!ctx.supportsHardwareRayTracing() || !desc.vertexBuffer || !desc.indexBuffer) return;
+    auto& vkBlas = static_cast<VulkanRHIBottomLevelAS&>(blas);
+    auto& vBuf = static_cast<const VulkanRHIBuffer&>(*desc.vertexBuffer);
+    auto& iBuf = static_cast<const VulkanRHIBuffer&>(*desc.indexBuffer);
+
+    VkBufferDeviceAddressInfo vAddrInfo{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, nullptr, vBuf.getVkBuffer()};
+    VkBufferDeviceAddressInfo iAddrInfo{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, nullptr, iBuf.getVkBuffer()};
+    VkDeviceAddress vAddr = ctx.vkGetBufferDeviceAddressKHR(ctx.getDevice(), &vAddrInfo) + desc.vertexOffset;
+    VkDeviceAddress iAddr = ctx.vkGetBufferDeviceAddressKHR(ctx.getDevice(), &iAddrInfo) + desc.firstIndex * sizeof(uint32_t);
+
+    VkAccelerationStructureGeometryKHR geom{};
+    geom.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
+    geom.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+    geom.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
+    geom.geometry.triangles.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
+    geom.geometry.triangles.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
+    geom.geometry.triangles.vertexData.deviceAddress = vAddr;
+    geom.geometry.triangles.vertexStride = desc.vertexStride;
+    geom.geometry.triangles.maxVertex = desc.vertexCount > 0 ? desc.vertexCount - 1 : 0;
+    geom.geometry.triangles.indexType = VK_INDEX_TYPE_UINT32;
+    geom.geometry.triangles.indexData.deviceAddress = iAddr;
+
+    VkAccelerationStructureBuildGeometryInfoKHR buildInfo{};
+    buildInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
+    buildInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+    buildInfo.flags = desc.allowUpdate
+        ? (VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR)
+        : VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+    buildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+    buildInfo.dstAccelerationStructure = vkBlas.handle;
+    buildInfo.geometryCount = 1;
+    buildInfo.pGeometries = &geom;
+
+    VkBufferDeviceAddressInfo scratchAddrInfo{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, nullptr, vkBlas.scratchBuffer.getBuffer()};
+    buildInfo.scratchData.deviceAddress = ctx.vkGetBufferDeviceAddressKHR(ctx.getDevice(), &scratchAddrInfo);
+
+    VkAccelerationStructureBuildRangeInfoKHR rangeInfo{};
+    rangeInfo.primitiveCount = desc.indexCount / 3;
+    const VkAccelerationStructureBuildRangeInfoKHR* pRange = &rangeInfo;
+
+    ctx.vkCmdBuildAccelerationStructuresKHR(m_cmd, 1, &buildInfo, &pRange);
+
+    VkMemoryBarrier memBarrier{};
+    memBarrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    memBarrier.srcAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+    memBarrier.dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+    vkCmdPipelineBarrier(m_cmd, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                         VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                         0, 1, &memBarrier, 0, nullptr, 0, nullptr);
+}
+
+void VulkanRHICommandList::buildTLAS(RHITopLevelAS& tlas, const std::vector<TLASInstance>& instances) {
+    const auto& ctx = m_device.getContext();
+    if (!ctx.supportsHardwareRayTracing()) return;
+    auto& vkTlas = static_cast<VulkanRHITopLevelAS&>(tlas);
+    uint32_t count = std::min(static_cast<uint32_t>(instances.size()), vkTlas.maxInstances);
+    if (count == 0) return;
+
+    std::vector<VkAccelerationStructureInstanceKHR> vkInst(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        const auto& src = instances[i];
+        const auto& vkBlas = static_cast<const VulkanRHIBottomLevelAS&>(*src.blas);
+        std::memcpy(&vkInst[i].transform, src.transform3x4, sizeof(float) * 12);
+        vkInst[i].instanceCustomIndex = src.customIndex;
+        vkInst[i].mask = src.mask;
+        vkInst[i].instanceShaderBindingTableRecordOffset = 0;
+        vkInst[i].flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
+        vkInst[i].accelerationStructureReference = vkBlas.deviceAddress;
+    }
+    vkTlas.instanceBuffer.copyFromHost(vkInst.data(), sizeof(VkAccelerationStructureInstanceKHR) * count);
+
+    VkBufferDeviceAddressInfo instAddrInfo{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, nullptr, vkTlas.instanceBuffer.getBuffer()};
+    VkDeviceAddress instAddr = ctx.vkGetBufferDeviceAddressKHR(ctx.getDevice(), &instAddrInfo);
+
+    VkAccelerationStructureGeometryKHR geom{};
+    geom.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
+    geom.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
+    geom.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
+    geom.geometry.instances.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;
+    geom.geometry.instances.arrayOfPointers = VK_FALSE;
+    geom.geometry.instances.data.deviceAddress = instAddr;
+
+    VkAccelerationStructureBuildGeometryInfoKHR buildInfo{};
+    buildInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
+    buildInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
+    buildInfo.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+    buildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+    buildInfo.dstAccelerationStructure = vkTlas.handle;
+    buildInfo.geometryCount = 1;
+    buildInfo.pGeometries = &geom;
+
+    VkBufferDeviceAddressInfo scratchAddrInfo{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, nullptr, vkTlas.scratchBuffer.getBuffer()};
+    buildInfo.scratchData.deviceAddress = ctx.vkGetBufferDeviceAddressKHR(ctx.getDevice(), &scratchAddrInfo);
+
+    VkAccelerationStructureBuildRangeInfoKHR rangeInfo{};
+    rangeInfo.primitiveCount = count;
+    const VkAccelerationStructureBuildRangeInfoKHR* pRange = &rangeInfo;
+
+    ctx.vkCmdBuildAccelerationStructuresKHR(m_cmd, 1, &buildInfo, &pRange);
+
+    VkMemoryBarrier memBarrier{};
+    memBarrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    memBarrier.srcAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+    memBarrier.dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(m_cmd, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                         0, 1, &memBarrier, 0, nullptr, 0, nullptr);
 }
 
 void VulkanRHICommandList::flushDynamicDescriptors() {
@@ -598,6 +743,23 @@ void VulkanRHICommandList::flushDynamicDescriptors() {
             w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
             w.descriptorCount = 1;
             w.pImageInfo = &imgInfos.back();
+            writes.push_back(w);
+        }
+        VkWriteDescriptorSetAccelerationStructureKHR asWrite{};
+        VkAccelerationStructureKHR tlasHandle = VK_NULL_HANDLE;
+        if (m_currentPipeline->usesAccelerationStructure && m_boundTLAS) {
+            tlasHandle = m_boundTLAS->handle;
+            asWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR;
+            asWrite.accelerationStructureCount = 1;
+            asWrite.pAccelerationStructures = &tlasHandle;
+
+            VkWriteDescriptorSet w{};
+            w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            w.pNext = &asWrite;
+            w.dstSet = set;
+            w.dstBinding = m_boundTLASSlot;
+            w.descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+            w.descriptorCount = 1;
             writes.push_back(w);
         }
         if (!writes.empty()) {
@@ -900,10 +1062,14 @@ void VulkanDevice::createDescriptorResources() {
     });
 
     auto createDynamicPool = [&]() {
-        std::array<VkDescriptorPoolSize, 3> dynSizes{};
-        dynSizes[0] = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 256};
-        dynSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 128};
-        dynSizes[2] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 64};
+        std::vector<VkDescriptorPoolSize> dynSizes = {
+            {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 256},
+            {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 128},
+            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 64}
+        };
+        if (m_context.supportsHardwareRayTracing()) {
+            dynSizes.push_back({VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 32});
+        }
 
         VkDescriptorPoolCreateInfo dynInfo{};
         dynInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -953,8 +1119,9 @@ VkDescriptorSetLayout VulkanDevice::getOrCreateGraphicsTexSetLayout(uint32_t num
     return layout;
 }
 
-VkDescriptorSetLayout VulkanDevice::getOrCreateComputeSetLayout(uint32_t numStorageBuffers, uint32_t numSampledTextures, uint32_t numStorageTextures) {
-    uint64_t key = (2ull << 60) | (static_cast<uint64_t>(numStorageBuffers) << 32) |
+VkDescriptorSetLayout VulkanDevice::getOrCreateComputeSetLayout(uint32_t numStorageBuffers, uint32_t numSampledTextures, uint32_t numStorageTextures, bool usesAS) {
+    uint64_t key = (2ull << 60) | (static_cast<uint64_t>(usesAS ? 1 : 0) << 56) |
+                   (static_cast<uint64_t>(numStorageBuffers) << 32) |
                    (static_cast<uint64_t>(numSampledTextures) << 16) | static_cast<uint64_t>(numStorageTextures);
     auto it = m_dynamicLayoutCache.find(key);
     if (it != m_dynamicLayoutCache.end()) {
@@ -983,6 +1150,14 @@ VkDescriptorSetLayout VulkanDevice::getOrCreateComputeSetLayout(uint32_t numStor
         VkDescriptorSetLayoutBinding b{};
         b.binding = bindingIdx++;
         b.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+        b.descriptorCount = 1;
+        b.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+        bindings.push_back(b);
+    }
+    if (usesAS) {
+        VkDescriptorSetLayoutBinding b{};
+        b.binding = bindingIdx++;
+        b.descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
         b.descriptorCount = 1;
         b.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
         bindings.push_back(b);
@@ -1404,14 +1579,15 @@ std::unique_ptr<RHIPipeline> VulkanDevice::createComputePipeline(const ComputePi
     pipe->isCompute = true;
     pipe->usesUBO = desc.numUniformBuffers > 0;
     pipe->usesSSBO = desc.numStorageBuffers > 0;
+    pipe->usesAccelerationStructure = desc.usesAccelerationStructure;
     pipe->numStorageBuffers = desc.numStorageBuffers;
     pipe->numSampledTextures = desc.numSampledTextures;
     pipe->numStorageTextures = desc.numStorageTextures;
 
     std::vector<VkDescriptorSetLayout> setLayouts;
-    if (desc.numSampledTextures > 0 || desc.numStorageTextures > 0) {
+    if (desc.numStorageBuffers > 1 || desc.numSampledTextures > 0 || desc.numStorageTextures > 0 || desc.usesAccelerationStructure) {
         VkDescriptorSetLayout compLayout = getOrCreateComputeSetLayout(
-            desc.numStorageBuffers, desc.numSampledTextures, desc.numStorageTextures
+            desc.numStorageBuffers, desc.numSampledTextures, desc.numStorageTextures, desc.usesAccelerationStructure
         );
         pipe->dynamicSetLayout = compLayout;
         setLayouts.push_back(compLayout);
@@ -1444,6 +1620,121 @@ std::unique_ptr<RHIPipeline> VulkanDevice::createComputePipeline(const ComputePi
     });
     vkDestroyShaderModule(device, comp, nullptr);
     return pipe;
+}
+
+std::unique_ptr<RHIBottomLevelAS> VulkanDevice::createBLAS(const BLASDesc& desc) {
+    if (!m_context.supportsHardwareRayTracing() || !desc.vertexBuffer || !desc.indexBuffer) {
+        return nullptr;
+    }
+    auto blas = std::make_unique<VulkanRHIBottomLevelAS>();
+    blas->device = m_context.getDevice();
+    blas->destroyFn = m_context.vkDestroyAccelerationStructureKHR;
+
+    VkAccelerationStructureGeometryKHR geom{};
+    geom.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
+    geom.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+    geom.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
+    geom.geometry.triangles.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
+    geom.geometry.triangles.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
+    geom.geometry.triangles.vertexStride = desc.vertexStride;
+    geom.geometry.triangles.maxVertex = desc.vertexCount > 0 ? desc.vertexCount - 1 : 0;
+    geom.geometry.triangles.indexType = VK_INDEX_TYPE_UINT32;
+
+    VkAccelerationStructureBuildGeometryInfoKHR buildInfo{};
+    buildInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
+    buildInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+    buildInfo.flags = desc.allowUpdate
+        ? (VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR)
+        : VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+    buildInfo.geometryCount = 1;
+    buildInfo.pGeometries = &geom;
+
+    uint32_t primCount = desc.indexCount / 3;
+    VkAccelerationStructureBuildSizesInfoKHR sizeInfo{};
+    sizeInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR;
+    m_context.vkGetAccelerationStructureBuildSizesKHR(
+        m_context.getDevice(), VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &buildInfo, &primCount, &sizeInfo
+    );
+
+    blas->storageBuffer.create(
+        m_context, sizeInfo.accelerationStructureSize,
+        VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
+    );
+    blas->scratchBuffer.create(
+        m_context, std::max<VkDeviceSize>(256, sizeInfo.buildScratchSize),
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
+    );
+
+    VkAccelerationStructureCreateInfoKHR createInfo{};
+    createInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR;
+    createInfo.buffer = blas->storageBuffer.getBuffer();
+    createInfo.size = sizeInfo.accelerationStructureSize;
+    createInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+    VK_CHECK(m_context.vkCreateAccelerationStructureKHR(m_context.getDevice(), &createInfo, nullptr, &blas->handle),
+             "Failed to create Vulkan BLAS");
+
+    VkAccelerationStructureDeviceAddressInfoKHR addrInfo{
+        VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR, nullptr, blas->handle
+    };
+    blas->deviceAddress = m_context.vkGetAccelerationStructureDeviceAddressKHR(m_context.getDevice(), &addrInfo);
+    return blas;
+}
+
+std::unique_ptr<RHITopLevelAS> VulkanDevice::createTLAS(uint32_t maxInstances) {
+    if (!m_context.supportsHardwareRayTracing() || maxInstances == 0) {
+        return nullptr;
+    }
+    auto tlas = std::make_unique<VulkanRHITopLevelAS>();
+    tlas->device = m_context.getDevice();
+    tlas->destroyFn = m_context.vkDestroyAccelerationStructureKHR;
+    tlas->maxInstances = maxInstances;
+
+    tlas->instanceBuffer.create(
+        m_context, sizeof(VkAccelerationStructureInstanceKHR) * maxInstances,
+        VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
+    );
+
+    VkAccelerationStructureGeometryKHR geom{};
+    geom.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
+    geom.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
+    geom.geometry.instances.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;
+
+    VkAccelerationStructureBuildGeometryInfoKHR buildInfo{};
+    buildInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
+    buildInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
+    buildInfo.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+    buildInfo.geometryCount = 1;
+    buildInfo.pGeometries = &geom;
+
+    VkAccelerationStructureBuildSizesInfoKHR sizeInfo{};
+    sizeInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR;
+    m_context.vkGetAccelerationStructureBuildSizesKHR(
+        m_context.getDevice(), VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &buildInfo, &maxInstances, &sizeInfo
+    );
+
+    tlas->storageBuffer.create(
+        m_context, sizeInfo.accelerationStructureSize,
+        VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
+    );
+    tlas->scratchBuffer.create(
+        m_context, std::max<VkDeviceSize>(256, sizeInfo.buildScratchSize),
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
+    );
+
+    VkAccelerationStructureCreateInfoKHR createInfo{};
+    createInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR;
+    createInfo.buffer = tlas->storageBuffer.getBuffer();
+    createInfo.size = sizeInfo.accelerationStructureSize;
+    createInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
+    VK_CHECK(m_context.vkCreateAccelerationStructureKHR(m_context.getDevice(), &createInfo, nullptr, &tlas->handle),
+             "Failed to create Vulkan TLAS");
+
+    return tlas;
 }
 
 RHICommandList* VulkanDevice::beginFrame(GLFWwindow* window, uint32_t& outFrameIndex) {

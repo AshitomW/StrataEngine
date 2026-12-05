@@ -11,6 +11,7 @@ int main(int argc, char** argv) {
         rhi::BackendType backend = rhi::BackendType::Vulkan;
 #endif
         bool smokeTest = false;
+        bool enableRT = false;
         std::string extraPluginDir;
 
         for (int i = 1; i < argc; ++i) {
@@ -27,6 +28,8 @@ int main(int argc, char** argv) {
                 }
             } else if (arg == "--smoke-test") {
                 smokeTest = true;
+            } else if (arg == "--enable-rt") {
+                enableRT = true;
             } else if (arg == "--plugin-dir" && i + 1 < argc) {
                 extraPluginDir = argv[++i];
             }
@@ -39,6 +42,17 @@ int main(int argc, char** argv) {
             backend,
             extraPluginDir
         );
+
+        if (enableRT) {
+            if (app.supportsHardwareRT()) {
+                app.getConfig().rtShadowsEnabled = true;
+                app.getConfig().rtWaterReflectionsEnabled = true;
+                app.getConfig().rtGIEnabled = true;
+                std::cout << "[CLI] Hardware Ray Tracing enabled" << std::endl;
+            } else {
+                std::cout << "[CLI] Hardware Ray Tracing requested but unsupported on this device; using software fallback" << std::endl;
+            }
+        }
 
         if (smokeTest) {
             return app.runSmokeTest(5);

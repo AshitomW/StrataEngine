@@ -1,0 +1,108 @@
+#version 460
+#extension GL_EXT_ray_query : require
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer RTParamsBuffer {
+    mat4 invViewProj;
+    vec4 cameraPos; // xyz, w: waterHeight
+    vec4 sunDir;    // xyz, w: time
+    vec4 sunColor;  // rgb, w: sunIntensity
+    vec4 params0;   // x: rtShadowsOn, y: rtWaterOn, z: rtGIOn, w: giIntensity
+} rt;
+
+layout(set = 0, binding = 1) uniform sampler2D uDepthTex;
+layout(set = 0, binding = 2) uniform sampler2D uSkyViewLUT;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D outRefl;
+layout(set = 0, binding = 4) uniform accelerationStructureEXT uTLAS;
+
+const float PI = 3.14159265359;
+
+vec2 dirToSkyViewUV(vec3 dir) {
+    float azimuth = atan(dir.z, dir.x);
+    float u = azimuth / (2.0 * PI) + 0.5;
+    float lat = asin(clamp(dir.y, -1.0, 1.0));
+    float v = 0.5 + 0.5 * sign(lat) * sqrt(abs(lat) / (PI * 0.5));
+    return vec2(u, clamp(v, 0.002, 0.998));
+}
+
+vec3 reconstructWorldPos(vec2 uv, float depth) {
+    vec2 ndc = uv * 2.0 - 1.0;
+    vec4 wp = rt.invViewProj * vec4(ndc, depth, 1.0);
+    return wp.xyz / max(wp.w, 1e-5);
+}
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(outRefl);
+    if (gid.x >= size.x || gid.y >= size.y) return;
+
+    if (rt.params0.y < 0.5) {
+        imageStore(outRefl, gid, vec4(0.0));
+        return;
+    }
+
+    vec2 uv = (vec2(gid) + 0.5) / vec2(size);
+    float depth = textureLod(uDepthTex, uv, 0.0).r;
+    vec3 camPos = rt.cameraPos.xyz;
+    float waterY = rt.cameraPos.w;
+
+    vec3 farPos = reconstructWorldPos(uv, min(depth, 0.9999));
+    vec3 rayDir = normalize(farPos - camPos);
+
+    // Intersect camera ray with water plane y = waterY
+    if (abs(rayDir.y) < 1e-4) {
+        imageStore(outRefl, gid, vec4(0.0));
+        return;
+    }
+    float tWater = (waterY - camPos.y) / rayDir.y;
+    if (tWater <= 0.1 || tWater > 1600.0) {
+        imageStore(outRefl, gid, vec4(0.0));
+        return;
+    }
+
+    vec3 waterPos = camPos + rayDir * tWater;
+    // Check if opaque terrain is in front of the water plane
+    if (depth < 0.9999) {
+        float terrainDist = length(farPos - camPos);
+        if (terrainDist + 0.25 < tWater) {
+            imageStore(outRefl, gid, vec4(0.0));
+            return;
+        }
+    }
+
+    vec3 N = vec3(0.0, 1.0, 0.0);
+    vec3 reflDir = normalize(reflect(rayDir, N));
+    reflDir.y = max(reflDir.y, 0.01);
+
+    rayQueryEXT rq;
+    rayQueryInitializeEXT(
+        rq, uTLAS,
+        gl_RayFlagsOpaqueEXT,
+        0xFF, waterPos + vec3(0.0, 0.25, 0.0), 0.1, reflDir, 1400.0
+    );
+    while (rayQueryProceedEXT(rq)) {}
+
+    if (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
+        vec3 sky = textureLod(uSkyViewLUT, dirToSkyViewUV(reflDir), 0.0).rgb;
+        imageStore(outRefl, gid, vec4(sky, 0.0));
+        return;
+    }
+
+    float hitT = rayQueryGetIntersectionTEXT(rq, true);
+    vec3 hitPos = waterPos + vec3(0.0, 0.25, 0.0) + reflDir * hitT;
+    float relH = clamp((hitPos.y - waterY) / 90.0, 0.0, 1.0);
+    vec3 approxAlbedo = mix(vec3(0.14, 0.24, 0.09), vec3(0.32, 0.30, 0.28), smoothstep(0.25, 0.65, relH));
+    approxAlbedo = mix(approxAlbedo, vec3(0.85, 0.90, 0.96), smoothstep(0.65, 0.90, relH));
+
+    vec3 L = normalize(rt.sunDir.xyz);
+    vec3 sunCol = rt.sunColor.rgb * rt.sunColor.w;
+    vec3 skyAmb = textureLod(uSkyViewLUT, dirToSkyViewUV(vec3(0.0, 0.85, 0.1)), 0.0).rgb * 0.45;
+    vec3 rad = approxAlbedo * (sunCol * max(L.y, 0.05) * 0.65 + skyAmb);
+
+    float fog = clamp(hitT / 1200.0, 0.0, 0.85);
+    vec3 horizonSky = textureLod(uSkyViewLUT, dirToSkyViewUV(normalize(vec3(reflDir.x, 0.04, reflDir.z))), 0.0).rgb;
+    rad = mix(rad, horizonSky, fog);
+
+    imageStore(outRefl, gid, vec4(max(rad, vec3(0.0)), 1.0));
+}

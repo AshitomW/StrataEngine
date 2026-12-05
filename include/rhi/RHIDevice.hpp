@@ -39,6 +39,16 @@ public:
     virtual bool isValid() const = 0;
 };
 
+class RHIBottomLevelAS {
+public:
+    virtual ~RHIBottomLevelAS() = default;
+};
+
+class RHITopLevelAS {
+public:
+    virtual ~RHITopLevelAS() = default;
+};
+
 class RHICommandList {
 public:
     virtual ~RHICommandList() = default;
@@ -69,6 +79,15 @@ public:
     virtual void bindStorageTextureMip(uint32_t slot, const RHITexture& texture, uint32_t mipLevel) {
         (void)mipLevel;
         bindStorageTexture(slot, texture);
+    }
+    virtual void bindAccelerationStructure(uint32_t slot, const RHITopLevelAS& tlas) {
+        (void)slot; (void)tlas;
+    }
+    virtual void buildBLAS(RHIBottomLevelAS& blas, const BLASDesc& desc) {
+        (void)blas; (void)desc;
+    }
+    virtual void buildTLAS(RHITopLevelAS& tlas, const std::vector<TLASInstance>& instances) {
+        (void)tlas; (void)instances;
     }
     virtual void pushConstants(ShaderStage stages, const void* data, size_t size) = 0;
 
@@ -119,6 +138,15 @@ public:
 
     virtual std::unique_ptr<RHIPipeline> createGraphicsPipeline(const GraphicsPipelineDesc& desc) = 0;
     virtual std::unique_ptr<RHIPipeline> createComputePipeline(const ComputePipelineDesc& desc) = 0;
+
+    virtual std::unique_ptr<RHIBottomLevelAS> createBLAS(const BLASDesc& desc) {
+        (void)desc;
+        return nullptr;
+    }
+    virtual std::unique_ptr<RHITopLevelAS> createTLAS(uint32_t maxInstances) {
+        (void)maxInstances;
+        return nullptr;
+    }
 
     virtual RHICommandList* beginFrame(GLFWwindow* window, uint32_t& outFrameIndex) = 0;
     virtual void endFrame(GLFWwindow* window) = 0;

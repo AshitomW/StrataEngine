@@ -38,6 +38,7 @@ layout(set = 2, binding = 3) uniform sampler2D uShadowAtlas;
 layout(set = 2, binding = 4) uniform sampler2D uSkyViewLUT;
 layout(set = 2, binding = 5) uniform sampler2D uOpaqueColor;
 layout(set = 2, binding = 6) uniform sampler2D uOpaqueDepth;
+layout(set = 2, binding = 7) uniform sampler2D uRTWaterRefl;
 
 layout(push_constant) uniform WaterPC {
     vec4 waterParams1; // x: waterHeight, y: waveAmplitude, z: waveSpeed, w: time
@@ -265,9 +266,11 @@ void main() {
     vec3 R = reflect(-V, faceN);
     vec3 reflDir = normalize(vec3(R.x, max(R.y, 0.01), R.z));
     vec3 skyRefl = texture(uSkyViewLUT, dirToSkyViewUV(reflDir)).rgb;
+    vec4 rtRefl = texture(uRTWaterRefl, screenUV);
+    vec3 fallbackRefl = mix(skyRefl, rtRefl.rgb, rtRefl.a);
     float ssrConf = 0.0;
     vec3 ssrCol = traceSSR(inWorldPos, reflDir, ssrConf);
-    vec3 envRefl = mix(skyRefl, ssrCol, ssrConf);
+    vec3 envRefl = mix(fallbackRefl, ssrCol, ssrConf);
     float sunReflDot = max(dot(R, L), 0.0);
     float sunGlint = pow(sunReflDot, 380.0) * 8.0 + pow(sunReflDot, 42.0) * 0.55;
     vec3 reflectionColor = envRefl + ubo.sunColor.rgb * sunGlint * sunIntensity * 0.75 * mix(0.15, 1.0, shadow);

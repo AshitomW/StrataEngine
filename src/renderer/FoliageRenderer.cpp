@@ -205,12 +205,21 @@ void FoliageRenderer::createModels(rhi::RHIDevice& device) {
     }
     m_modelMeshes[7].indexCount = static_cast<uint32_t>(indices.size()) - m_modelMeshes[7].firstIndex;
 
+    m_vertexCount = static_cast<uint32_t>(vertices.size());
     size_t vSize = sizeof(FoliageVertex) * vertices.size();
-    m_vertexBuffer = device.createBuffer(vSize, rhi::BufferUsage::Vertex | rhi::BufferUsage::TransferDst, rhi::MemoryUsage::GpuOnly);
+    m_vertexBuffer = device.createBuffer(
+        vSize,
+        rhi::BufferUsage::Vertex | rhi::BufferUsage::TransferDst | rhi::BufferUsage::AccelerationStructureInput,
+        rhi::MemoryUsage::GpuOnly
+    );
     device.uploadBuffer(*m_vertexBuffer, vertices.data(), vSize);
 
     size_t iSize = sizeof(uint32_t) * indices.size();
-    m_indexBuffer = device.createBuffer(iSize, rhi::BufferUsage::Index | rhi::BufferUsage::TransferDst, rhi::MemoryUsage::GpuOnly);
+    m_indexBuffer = device.createBuffer(
+        iSize,
+        rhi::BufferUsage::Index | rhi::BufferUsage::TransferDst | rhi::BufferUsage::AccelerationStructureInput,
+        rhi::MemoryUsage::GpuOnly
+    );
     device.uploadBuffer(*m_indexBuffer, indices.data(), iSize);
 }
 

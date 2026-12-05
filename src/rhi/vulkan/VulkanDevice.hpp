@@ -78,6 +78,29 @@ private:
     VkSampler m_sampler = VK_NULL_HANDLE;
 };
 
+class VulkanRHIBottomLevelAS final : public RHIBottomLevelAS {
+public:
+    ~VulkanRHIBottomLevelAS() override;
+    VkDevice device = VK_NULL_HANDLE;
+    PFN_vkDestroyAccelerationStructureKHR destroyFn = nullptr;
+    VkAccelerationStructureKHR handle = VK_NULL_HANDLE;
+    VkDeviceAddress deviceAddress = 0;
+    VulkanBuffer storageBuffer;
+    VulkanBuffer scratchBuffer;
+};
+
+class VulkanRHITopLevelAS final : public RHITopLevelAS {
+public:
+    ~VulkanRHITopLevelAS() override;
+    VkDevice device = VK_NULL_HANDLE;
+    PFN_vkDestroyAccelerationStructureKHR destroyFn = nullptr;
+    VkAccelerationStructureKHR handle = VK_NULL_HANDLE;
+    VulkanBuffer storageBuffer;
+    VulkanBuffer scratchBuffer;
+    VulkanBuffer instanceBuffer;
+    uint32_t maxInstances = 0;
+};
+
 class VulkanRHIPipeline final : public RHIPipeline {
 public:
     VulkanRHIPipeline() = default;
@@ -89,6 +112,7 @@ public:
     bool isCompute = false;
     bool usesUBO = false;
     bool usesSSBO = false;
+    bool usesAccelerationStructure = false;
     uint32_t numStorageBuffers = 0;
     uint32_t numSampledTextures = 0;
     uint32_t numStorageTextures = 0;
@@ -114,6 +138,9 @@ public:
     void bindTextureMip(uint32_t slot, const RHITexture& texture, const RHISampler& sampler, uint32_t mipLevel) override;
     void bindStorageTexture(uint32_t slot, const RHITexture& texture) override;
     void bindStorageTextureMip(uint32_t slot, const RHITexture& texture, uint32_t mipLevel) override;
+    void bindAccelerationStructure(uint32_t slot, const RHITopLevelAS& tlas) override;
+    void buildBLAS(RHIBottomLevelAS& blas, const BLASDesc& desc) override;
+    void buildTLAS(RHITopLevelAS& tlas, const std::vector<TLASInstance>& instances) override;
     void pushConstants(ShaderStage stages, const void* data, size_t size) override;
 
     void bindVertexBuffer(uint32_t binding, const RHIBuffer& buffer) override;
@@ -157,6 +184,8 @@ private:
     std::array<const VulkanRHIBuffer*, MAX_BOUND_SLOTS> m_boundStorageBuffers{};
     std::array<BoundTexture, MAX_BOUND_SLOTS> m_boundTextures{};
     std::array<BoundStorageImage, MAX_BOUND_SLOTS> m_boundStorageImages{};
+    const VulkanRHITopLevelAS* m_boundTLAS = nullptr;
+    uint32_t m_boundTLASSlot = 0;
     bool m_descriptorsDirty = false;
 };
 
@@ -170,6 +199,7 @@ public:
     BackendType getBackendType() const override { return BackendType::Vulkan; }
     const char* getBackendName() const override { return "Vulkan"; }
     std::string getDeviceName() const override { return m_context.getDeviceName(); }
+    bool supportsHardwareRayTracing() const override { return m_context.supportsHardwareRayTracing(); }
 
     uint32_t getSwapchainWidth() const override { return m_swapchain->getExtent().width; }
     uint32_t getSwapchainHeight() const override { return m_swapchain->getExtent().height; }
@@ -189,6 +219,9 @@ public:
 
     std::unique_ptr<RHIPipeline> createGraphicsPipeline(const GraphicsPipelineDesc& desc) override;
     std::unique_ptr<RHIPipeline> createComputePipeline(const ComputePipelineDesc& desc) override;
+
+    std::unique_ptr<RHIBottomLevelAS> createBLAS(const BLASDesc& desc) override;
+    std::unique_ptr<RHITopLevelAS> createTLAS(uint32_t maxInstances) override;
 
     RHICommandList* beginFrame(GLFWwindow* window, uint32_t& outFrameIndex) override;
     void endFrame(GLFWwindow* window) override;
@@ -233,7 +266,7 @@ private:
     void createTimestampQueryPool();
 
     VkDescriptorSetLayout getOrCreateGraphicsTexSetLayout(uint32_t numTextures);
-    VkDescriptorSetLayout getOrCreateComputeSetLayout(uint32_t numStorageBuffers, uint32_t numSampledTextures, uint32_t numStorageTextures);
+    VkDescriptorSetLayout getOrCreateComputeSetLayout(uint32_t numStorageBuffers, uint32_t numSampledTextures, uint32_t numStorageTextures, bool usesAS = false);
 
 private:
     VulkanContext m_context;

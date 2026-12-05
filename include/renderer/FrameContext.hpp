@@ -17,6 +17,7 @@ struct FrameContext {
     const MaterialLibrary* materials = nullptr;
     const rhi::RHITexture* opaqueColor = nullptr;
     const rhi::RHITexture* opaqueDepth = nullptr;
+    const rhi::RHITexture* rtWaterRefl = nullptr;
     const Camera* camera = nullptr;
     const TerrainConfig* config = nullptr;
     float time = 0.0f;
