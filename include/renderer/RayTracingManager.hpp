@@ -4,6 +4,7 @@
 #include "terrain/ChunkManager.hpp"
 #include "terrain/TerrainTypes.hpp"
 #include "renderer/FoliageRenderer.hpp"
+#include "renderer/StructureRenderer.hpp"
 #include <array>
 #include <memory>
 #include <vector>
@@ -20,7 +21,7 @@ class RayTracingManager {
 public:
     static constexpr uint32_t MAX_TLAS_INSTANCES = 2560;
 
-    RayTracingManager(rhi::RHIDevice& device, uint32_t width, uint32_t height, FoliageRenderer& foliage);
+    RayTracingManager(rhi::RHIDevice& device, uint32_t width, uint32_t height, FoliageRenderer& foliage, const StructureRenderer* structures = nullptr);
     ~RayTracingManager() = default;
 
     RayTracingManager(const RayTracingManager&) = delete;
@@ -32,7 +33,8 @@ public:
         rhi::RHICommandList& cmd,
         ChunkManager& chunkManager,
         const FoliageRenderer& foliage,
-        const glm::vec3& cameraPos
+        const glm::vec3& cameraPos,
+        const StructureRenderer* structures = nullptr
     );
 
     void dispatchWaterReflection(
@@ -77,6 +79,7 @@ private:
     std::unique_ptr<rhi::RHISampler> m_linearSampler;
 
     std::vector<std::unique_ptr<rhi::RHIBottomLevelAS>> m_foliageBLASes;
+    std::vector<std::unique_ptr<rhi::RHIBottomLevelAS>> m_structureBLASes;
     std::unique_ptr<rhi::RHITopLevelAS> m_tlas;
 
     std::unique_ptr<rhi::RHIPipeline> m_rtShadowsPipeline;
@@ -90,3 +93,4 @@ private:
     std::unique_ptr<rhi::RHITexture> m_rtGIRaw;
     std::unique_ptr<rhi::RHITexture> m_rtGIDenoised;
 };
+

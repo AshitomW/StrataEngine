@@ -611,7 +611,7 @@ void FoliageRenderer::updateInstances(
 
     ScatterKey scatterKey{
         config.seed, config.presetType, config.waterHeight, config.foliageDensity,
-        config.showFoliage, config.showStructures, config.structureDensity,
+        config.showFoliage, config.showStructures, config.structureDensity, config.structureCategoryMask,
         config.amplitude, config.frequency, config.warpStrength, config.mountainPower
     };
     if (!(scatterKey == m_cachedScatterKey)) {

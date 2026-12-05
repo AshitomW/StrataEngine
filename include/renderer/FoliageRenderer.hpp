@@ -91,6 +91,7 @@ private:
         bool showFoliage = true;
         bool showStructures = true;
         float structureDensity = -1.0f;
+        uint32_t structureCategoryMask = 0;
         float amplitude = -1.0f;
         float frequency = -1.0f;
         float warpStrength = -1.0f;
@@ -100,6 +101,7 @@ private:
             return seed == o.seed && presetType == o.presetType && waterHeight == o.waterHeight &&
                 foliageDensity == o.foliageDensity && showFoliage == o.showFoliage &&
                 showStructures == o.showStructures && structureDensity == o.structureDensity &&
+                structureCategoryMask == o.structureCategoryMask &&
                 amplitude == o.amplitude && frequency == o.frequency &&
                 warpStrength == o.warpStrength && mountainPower == o.mountainPower;
         }

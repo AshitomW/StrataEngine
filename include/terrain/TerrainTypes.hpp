@@ -202,8 +202,9 @@ struct TerrainConfig {
     float fogMultiplier = 1.0f;
     float lightningFlash = 0.0f;
 
-    bool showStructures = false;
-    float structureDensity = 0.0f;
+    bool showStructures = true;
+    float structureDensity = 1.0f;
+    uint32_t structureCategoryMask = 0x3FFu; // Bits 0..9 for all 10 categories
 
     bool ssrEnabled = true;
     bool rtShadowsEnabled = false;
@@ -221,6 +222,9 @@ struct TerrainConfig {
     bool frameGenEnabled = false;
     int frameGenMode = 0; // 0: Native Optical Flow, 1: MetalFX (if supported)
     int temporalDebugMode = 0; // 0: Off, 1: MotionVectors, 2: ReactiveMask, 3: OpticalFlow, 4: Disocclusion
+
+    bool playerMode = false;
+    bool playerHeadBob = true;
 
     void toggleWater() {
         showWater = !showWater;
