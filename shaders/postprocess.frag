@@ -110,9 +110,21 @@ void main() {
         vec2 ndcS = sampleUV * 2.0 - 1.0;
         vec4 vpS = ubo.invProj * vec4(ndcS, depth, 1.0);
         float vDist = length(vpS.xyz / max(vpS.w, 1e-5));
-        float longRange = (ubo.shadowParams.x <= 0.001) ? 1.0 : smoothstep(140.0, 260.0, vDist);
-        hdr *= mix(1.0, mix(0.45, 1.0, rtShadow), longRange);
-        hdr += rtGI;
+
+        float maxDist = max(ubo.biomeParams.w, 150.0);
+        float fogMult = max(ubo.weatherParams2.y, 0.5);
+        float distFactor = clamp((vDist / maxDist) * fogMult, 0.0, 1.0);
+        float expFog = 1.0 - exp(-pow(distFactor * 1.7, 2.0));
+        float edgeFade = smoothstep(0.70, 0.94, clamp(vDist / maxDist, 0.0, 1.0));
+        float distFog = clamp(max(expFog, edgeFade), 0.0, 1.0);
+        float fogVis = pow(1.0 - distFog, 1.5);
+        float rtRangeFade = 1.0 - smoothstep(maxDist * 0.55, maxDist * 0.82, vDist);
+
+        float csmBlend = (ubo.shadowParams.x <= 0.001)
+            ? 1.0
+            : smoothstep(ubo.cascadeSplits.y, ubo.cascadeSplits.z, vDist);
+        hdr *= mix(1.0, mix(0.58, 1.0, rtShadow), csmBlend * fogVis * rtRangeFade);
+        hdr += rtGI * fogVis;
     }
 
     hdr = hdr * ao + godRays;

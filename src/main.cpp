@@ -13,6 +13,7 @@ int main(int argc, char** argv) {
         bool smokeTest = false;
         bool enableRT = false;
         bool enableFG = false;
+        int materialRes = 0;
         std::string extraPluginDir;
 
         for (int i = 1; i < argc; ++i) {
@@ -33,6 +34,8 @@ int main(int argc, char** argv) {
                 enableRT = true;
             } else if (arg == "--enable-fg") {
                 enableFG = true;
+            } else if (arg == "--material-res" && i + 1 < argc) {
+                materialRes = std::stoi(argv[++i]);
             } else if (arg == "--plugin-dir" && i + 1 < argc) {
                 extraPluginDir = argv[++i];
             }
@@ -60,6 +63,10 @@ int main(int argc, char** argv) {
         if (enableFG) {
             app.getConfig().frameGenEnabled = true;
             std::cout << "[CLI] 2x Frame Generation enabled" << std::endl;
+        }
+
+        if (materialRes == 1024 || materialRes == 2048) {
+            app.getConfig().materialResolution = materialRes;
         }
 
         if (smokeTest) {

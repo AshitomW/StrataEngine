@@ -598,7 +598,7 @@ void Renderer::drawImGui(const Camera& camera, ChunkManager& chunkManager, Terra
                 int resIdx = (config.materialResolution >= 2048) ? 1 : 0;
                 if (ImGui::Combo("Material Resolution", &resIdx, resItems, IM_ARRAYSIZE(resItems))) {
                     config.materialResolution = (resIdx == 1) ? 2048 : 1024;
-                    m_materialLibrary->rebuild(m_device, static_cast<uint32_t>(config.materialResolution));
+                    m_pendingMaterialRes = static_cast<uint32_t>(config.materialResolution);
                 }
                 ImGui::Checkbox("Hex-Lattice Stochastic Tiling", &config.hexTilingEnabled);
                 ImGui::Checkbox("Parallax Occlusion Mapping (POM)", &config.pomEnabled);
@@ -758,6 +758,11 @@ bool Renderer::renderFrame(
     HUDInfo& hudInfo,
     float time
 ) {
+    if (m_pendingMaterialRes > 0) {
+        m_materialLibrary->rebuild(m_device, m_pendingMaterialRes);
+        m_pendingMaterialRes = 0;
+    }
+
     uint32_t frameIndex = 0;
     rhi::RHICommandList* cmd = m_device.beginFrame(window, frameIndex);
     if (!cmd) {

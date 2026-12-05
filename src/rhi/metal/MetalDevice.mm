@@ -758,7 +758,9 @@ public:
 
     void textureBarrier(const RHITexture& texture, TextureLayout oldLayout, TextureLayout newLayout) override {
         (void)texture; (void)oldLayout; (void)newLayout;
-        // Metal tracks texture hazards automatically across encoders/dispatches on the same command buffer.
+        if (m_computeEncoder) {
+            [m_computeEncoder memoryBarrierWithScope:MTLBarrierScopeTextures];
+        }
     }
 
     void copyTexture(const RHITexture& src, const RHITexture& dst) override {
@@ -984,19 +986,23 @@ void MetalDevice::onResize(GLFWwindow* window) {
 
 void MetalDevice::waitIdle() {
     if (!m_impl || !m_impl->commandQueue) return;
-    if (m_impl->inFlightSemaphore) {
-        for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
+    bool frameActive = (m_impl->currentCommandBuffer != nil);
+    bool auxActive = (m_impl->auxCommandBuffer != nil);
+    uint32_t mainPermits = frameActive ? (MAX_FRAMES_IN_FLIGHT - 1u) : MAX_FRAMES_IN_FLIGHT;
+    uint32_t auxPermits = auxActive ? (MAX_FRAMES_IN_FLIGHT - 1u) : MAX_FRAMES_IN_FLIGHT;
+    if (m_impl->inFlightSemaphore && mainPermits > 0) {
+        for (uint32_t i = 0; i < mainPermits; ++i) {
             dispatch_semaphore_wait(m_impl->inFlightSemaphore, DISPATCH_TIME_FOREVER);
         }
-        for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
+        for (uint32_t i = 0; i < mainPermits; ++i) {
             dispatch_semaphore_signal(m_impl->inFlightSemaphore);
         }
     }
-    if (m_impl->auxSemaphore) {
-        for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
+    if (m_impl->auxSemaphore && auxPermits > 0) {
+        for (uint32_t i = 0; i < auxPermits; ++i) {
             dispatch_semaphore_wait(m_impl->auxSemaphore, DISPATCH_TIME_FOREVER);
         }
-        for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
+        for (uint32_t i = 0; i < auxPermits; ++i) {
             dispatch_semaphore_signal(m_impl->auxSemaphore);
         }
     }

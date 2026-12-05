@@ -29,7 +29,8 @@ void main() {
     }
 
     vec2 texel = pc.params.x / vec2(size);
-    float depthSigma = max(pc.params.y, 0.0005);
+    float depthSigma = max(pc.params.y, 0.005);
+    float zC = 1.0 / max(1.0 - centerDepth, 1e-5);
 
     vec4 accum = vec4(0.0);
     float wSum = 0.0;
@@ -39,12 +40,15 @@ void main() {
         for (int dx = -2; dx <= 2; ++dx) {
             vec2 suv = clamp(uv + vec2(float(dx), float(dy)) * texel, vec2(0.001), vec2(0.999));
             float d = textureLod(uDepthTex, suv, 0.0).r;
-            float dd = abs(d - centerDepth) / max(1.0 - centerDepth, 0.002);
+            if (d >= 0.9999) continue;
+            float zS = 1.0 / max(1.0 - d, 1e-5);
+            float dd = abs(zS - zC) / max(zC, 1.0);
             float w = kWeights[abs(dx)] * kWeights[abs(dy)] * exp(-dd * dd / (depthSigma * depthSigma));
             accum += textureLod(uInputTex, suv, 0.0) * w;
             wSum += w;
         }
     }
 
-    imageStore(outTex, gid, accum / max(wSum, 1e-4));
+    imageStore(outTex, gid, (wSum > 1e-4) ? (accum / wSum) : centerVal);
 }
+

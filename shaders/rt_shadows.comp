@@ -44,38 +44,66 @@ void main() {
     }
 
     vec3 worldPos = reconstructWorldPos(uv, depth);
-    vec2 texel = 1.0 / vec2(size);
-    float dR = textureLod(uDepthTex, uv + vec2(texel.x, 0.0), 0.0).r;
-    float dU = textureLod(uDepthTex, uv + vec2(0.0, texel.y), 0.0).r;
-    vec3 pR = reconstructWorldPos(uv + vec2(texel.x, 0.0), min(dR, 0.9999));
-    vec3 pU = reconstructWorldPos(uv + vec2(0.0, texel.y), min(dU, 0.9999));
-    vec3 N = normalize(cross(pR - worldPos, pU - worldPos));
+    vec2 depthTexel = 1.0 / vec2(textureSize(uDepthTex, 0));
+    float dL = textureLod(uDepthTex, clamp(uv - vec2(depthTexel.x, 0.0), vec2(0.001), vec2(0.999)), 0.0).r;
+    float dR = textureLod(uDepthTex, clamp(uv + vec2(depthTexel.x, 0.0), vec2(0.001), vec2(0.999)), 0.0).r;
+    float dD = textureLod(uDepthTex, clamp(uv - vec2(0.0, depthTexel.y), vec2(0.001), vec2(0.999)), 0.0).r;
+    float dU = textureLod(uDepthTex, clamp(uv + vec2(0.0, depthTexel.y), vec2(0.001), vec2(0.999)), 0.0).r;
+
+    vec3 pL = reconstructWorldPos(uv - vec2(depthTexel.x, 0.0), min(dL, 0.9999));
+    vec3 pR = reconstructWorldPos(uv + vec2(depthTexel.x, 0.0), min(dR, 0.9999));
+    vec3 pD = reconstructWorldPos(uv - vec2(0.0, depthTexel.y), min(dD, 0.9999));
+    vec3 pU = reconstructWorldPos(uv + vec2(0.0, depthTexel.y), min(dU, 0.9999));
+
+    vec3 ddx = (abs(dR - depth) < abs(depth - dL)) ? (pR - worldPos) : (worldPos - pL);
+    vec3 ddy = (abs(dU - depth) < abs(depth - dD)) ? (pU - worldPos) : (worldPos - pD);
+    vec3 crossN = cross(ddx, ddy);
+    float crossLen = length(crossN);
+    vec3 N = (crossLen > 1e-6) ? (crossN / crossLen) : vec3(0.0, 1.0, 0.0);
     if (dot(N, rt.cameraPos.xyz - worldPos) < 0.0) N = -N;
 
     vec3 L = normalize(rt.sunDir.xyz);
+    float ndotl = dot(N, L);
+    if (ndotl <= 0.04) {
+        imageStore(outShadow, gid, vec4(1.0));
+        return;
+    }
+
     vec3 upRef = (abs(L.y) < 0.99) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
     vec3 T = normalize(cross(upRef, L));
     vec3 B = cross(L, T);
 
-    // Jittered solar disc cone (~0.53 deg radius -> soft penumbras)
-    float r1 = interleavedGradientNoise(vec2(gid) + rt.sunDir.w * 7.13);
-    float r2 = interleavedGradientNoise(vec2(gid.yx) + rt.sunDir.w * 11.37 + 19.0);
-    float ang = r1 * 6.2831853;
-    float rad = sqrt(r2) * 0.012;
-    vec3 rayDir = normalize(L + (T * cos(ang) + B * sin(ang)) * rad);
-
+    // Distance & CDLOD-aware normal + sun bias so coarse LODs don't self-intersect LOD0 BLAS
     float camDist = length(rt.cameraPos.xyz - worldPos);
-    float bias = clamp(0.18 + camDist * 0.0018, 0.18, 2.5);
-    vec3 origin = worldPos + N * bias;
+    float lodMargin = smoothstep(140.0, 480.0, camDist) * 3.5;
+    float bias = clamp(0.30 + camDist * 0.005 + lodMargin, 0.30, 5.5);
+    float tMin = clamp(0.20 + camDist * 0.005 + lodMargin * 0.8, 0.20, 5.0);
+    vec3 origin = worldPos + N * bias + L * (0.20 + camDist * 0.002);
 
-    rayQueryEXT rq;
-    rayQueryInitializeEXT(
-        rq, uTLAS,
-        gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT,
-        0xFF, origin, 0.05, rayDir, 1800.0
-    );
-    while (rayQueryProceedEXT(rq)) {}
+    float visAccum = 0.0;
+    for (int s = 0; s < 2; ++s) {
+        float r1 = interleavedGradientNoise(vec2(gid) + rt.sunDir.w * 7.13 + float(s) * 23.0);
+        float r2 = interleavedGradientNoise(vec2(gid.yx) + rt.sunDir.w * 11.37 + 19.0 + float(s) * 31.0);
+        float ang = (r1 * 0.5 + float(s) * 0.5) * 6.2831853;
+        float rad = sqrt(r2) * 0.010;
+        vec3 rayDir = normalize(L + (T * cos(ang) + B * sin(ang)) * rad);
 
-    float vis = (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT) ? 1.0 : 0.0;
+        rayQueryEXT rq;
+        rayQueryInitializeEXT(
+            rq, uTLAS,
+            gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT,
+            0xFF, origin, tMin, rayDir, 1800.0
+        );
+        while (rayQueryProceedEXT(rq)) {}
+        visAccum += (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT) ? 1.0 : 0.0;
+    }
+
+    float vis = visAccum * 0.5;
+    // Soften terminator transition and keep water reflection surfaces lighter
+    vis = mix(1.0, vis, smoothstep(0.04, 0.22, ndotl));
+    if (abs(worldPos.y - rt.cameraPos.w) < 0.8 && N.y > 0.96) {
+        vis = mix(1.0, vis, 0.35);
+    }
     imageStore(outShadow, gid, vec4(vis, vis, vis, 1.0));
 }
+

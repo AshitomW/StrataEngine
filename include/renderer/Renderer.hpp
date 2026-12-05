@@ -85,6 +85,7 @@ public:
 
     float getAspectRatio() const;
     void setSmokeTestMode(bool smoke) { m_isSmokeTest = smoke; }
+    void requestMaterialRebuild(uint32_t resolution) { m_pendingMaterialRes = resolution; }
 
     PluginManager& getPluginManager() { return *m_pluginManager; }
     ContentPackManager& getContentPackManager() { return *m_contentPackManager; }
@@ -152,6 +153,7 @@ private:
     bool m_hasTemporalHistory = false;
     bool m_sceneCut = true;
     bool m_isSmokeTest = false;
+    uint32_t m_pendingMaterialRes = 0;
     glm::mat4 m_prevViewProj{1.0f};
     glm::mat4 m_prevUnjitteredViewProj{1.0f};
     glm::vec2 m_prevJitter{0.0f};

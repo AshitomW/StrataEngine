@@ -278,6 +278,9 @@ int Application::runSmokeTest(int numFrames) {
     m_renderer->setSmokeTestMode(true);
 
     for (int i = 0; i < numFrames + 3 && rendered < numFrames; ++i) {
+        if (i == 1 && m_config.materialResolution >= 2048) {
+            m_renderer->requestMaterialRebuild(static_cast<uint32_t>(m_config.materialResolution));
+        }
         glfwPollEvents();
         auto t0 = clock::now();
 

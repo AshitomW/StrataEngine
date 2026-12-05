@@ -55,12 +55,22 @@ void main() {
     }
 
     vec3 worldPos = reconstructWorldPos(uv, depth);
-    vec2 texel = 1.0 / vec2(size);
-    float dR = textureLod(uDepthTex, uv + vec2(texel.x, 0.0), 0.0).r;
-    float dU = textureLod(uDepthTex, uv + vec2(0.0, texel.y), 0.0).r;
-    vec3 pR = reconstructWorldPos(uv + vec2(texel.x, 0.0), min(dR, 0.9999));
-    vec3 pU = reconstructWorldPos(uv + vec2(0.0, texel.y), min(dU, 0.9999));
-    vec3 N = normalize(cross(pR - worldPos, pU - worldPos));
+    vec2 depthTexel = 1.0 / vec2(textureSize(uDepthTex, 0));
+    float dL = textureLod(uDepthTex, clamp(uv - vec2(depthTexel.x, 0.0), vec2(0.001), vec2(0.999)), 0.0).r;
+    float dR = textureLod(uDepthTex, clamp(uv + vec2(depthTexel.x, 0.0), vec2(0.001), vec2(0.999)), 0.0).r;
+    float dD = textureLod(uDepthTex, clamp(uv - vec2(0.0, depthTexel.y), vec2(0.001), vec2(0.999)), 0.0).r;
+    float dU = textureLod(uDepthTex, clamp(uv + vec2(0.0, depthTexel.y), vec2(0.001), vec2(0.999)), 0.0).r;
+
+    vec3 pL = reconstructWorldPos(uv - vec2(depthTexel.x, 0.0), min(dL, 0.9999));
+    vec3 pR = reconstructWorldPos(uv + vec2(depthTexel.x, 0.0), min(dR, 0.9999));
+    vec3 pD = reconstructWorldPos(uv - vec2(0.0, depthTexel.y), min(dD, 0.9999));
+    vec3 pU = reconstructWorldPos(uv + vec2(0.0, depthTexel.y), min(dU, 0.9999));
+
+    vec3 ddx = (abs(dR - depth) < abs(depth - dL)) ? (pR - worldPos) : (worldPos - pL);
+    vec3 ddy = (abs(dU - depth) < abs(depth - dD)) ? (pU - worldPos) : (worldPos - pD);
+    vec3 crossN = cross(ddx, ddy);
+    float crossLen = length(crossN);
+    vec3 N = (crossLen > 1e-6) ? (crossN / crossLen) : vec3(0.0, 1.0, 0.0);
     if (dot(N, rt.cameraPos.xyz - worldPos) < 0.0) N = -N;
 
     vec3 upRef = (abs(N.y) < 0.99) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
@@ -97,3 +107,4 @@ void main() {
 
     imageStore(outGI, gid, vec4(bounce * rt.params0.w, 1.0));
 }
+

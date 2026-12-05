@@ -5,6 +5,10 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 layout(set = 0, binding = 0, rgba8) uniform writeonly image2DArray outAlbedoHeight;
 layout(set = 0, binding = 1, rgba8) uniform writeonly image2DArray outNormalORM;
 
+layout(push_constant) uniform BakePC {
+    ivec4 params; // x: layerOffset
+} pc;
+
 uint hashU(uvec2 p, uint seed) {
     uint h = seed;
     h ^= p.x * 0x9e3779b9u + 0x7f4a7c15u;
@@ -301,11 +305,12 @@ void evaluateLayer(int layer, vec2 uv, out vec3 albedo, out float height, out fl
 void main() {
     ivec3 gid = ivec3(gl_GlobalInvocationID);
     ivec3 dims = imageSize(outAlbedoHeight);
-    if (gid.x >= dims.x || gid.y >= dims.y || gid.z >= dims.z) return;
+    int layer = gid.z + pc.params.x;
+    if (gid.x >= dims.x || gid.y >= dims.y || layer >= dims.z) return;
 
+    ivec3 outCoord = ivec3(gid.xy, layer);
     vec2 uv = (vec2(gid.xy) + 0.5) / vec2(dims.xy);
     vec2 eps = vec2(1.0) / vec2(dims.xy);
-    int layer = gid.z;
 
     vec3 albedo;
     float hC, rough, ao;
@@ -318,7 +323,7 @@ void main() {
     float bumpStrength = (layer == 2) ? 2.0 : ((layer == 3) ? 2.4 : ((layer == 12) ? 3.2 : 5.5));
     vec3 tNorm = normalize(vec3((hC - hR) * bumpStrength, (hC - hU) * bumpStrength, 1.0));
 
-    imageStore(outAlbedoHeight, gid, vec4(albedo, hC));
-    imageStore(outNormalORM, gid, vec4(tNorm.x * 0.5 + 0.5, tNorm.y * 0.5 + 0.5, rough, ao));
+    imageStore(outAlbedoHeight, outCoord, vec4(albedo, hC));
+    imageStore(outNormalORM, outCoord, vec4(tNorm.x * 0.5 + 0.5, tNorm.y * 0.5 + 0.5, rough, ao));
 }
 

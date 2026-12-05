@@ -2,6 +2,7 @@
 #include "renderer/TextureLoader.hpp"
 #include <algorithm>
 #include <cmath>
+#include <glm/glm.hpp>
 #include <iostream>
 #include <vector>
 
@@ -20,6 +21,7 @@ MaterialLibrary::MaterialLibrary(rhi::RHIDevice& device, uint32_t resolution) {
     pipeDesc.numStorageBuffers = 0;
     pipeDesc.numSampledTextures = 0;
     pipeDesc.numStorageTextures = 2;
+    pipeDesc.pushConstantSize = sizeof(glm::ivec4);
     pipeDesc.localSizeX = 8;
     pipeDesc.localSizeY = 8;
     pipeDesc.localSizeZ = 1;
@@ -39,6 +41,9 @@ MaterialLibrary::MaterialLibrary(rhi::RHIDevice& device, uint32_t resolution) {
 }
 
 void MaterialLibrary::createTextures(rhi::RHIDevice& device, uint32_t resolution) {
+    m_albedoHeightArray.reset();
+    m_normalORMArray.reset();
+
     m_resolution = std::clamp(resolution, 256u, 2048u);
     m_mipLevels = static_cast<uint32_t>(std::floor(std::log2(static_cast<double>(m_resolution)))) + 1u;
 
@@ -73,15 +78,25 @@ void MaterialLibrary::runToksvigMipgen(rhi::RHICommandList& cmd) {
 }
 
 void MaterialLibrary::bakeProcedural(rhi::RHIDevice& device) {
+    // Chunk into 4-layer batches to avoid macOS Metal / GPU watchdog timeouts at 2048x2048x16
+    constexpr uint32_t BATCH_SIZE = 4u;
+    for (uint32_t layerOffset = 0; layerOffset < LAYER_COUNT; layerOffset += BATCH_SIZE) {
+        uint32_t batchLayers = std::min(BATCH_SIZE, LAYER_COUNT - layerOffset);
+        device.executeImmediateCompute([&](rhi::RHICommandList& cmd) {
+            if (layerOffset == 0) {
+                cmd.textureBarrier(*m_albedoHeightArray, rhi::TextureLayout::Undefined, rhi::TextureLayout::General);
+                cmd.textureBarrier(*m_normalORMArray, rhi::TextureLayout::Undefined, rhi::TextureLayout::General);
+            }
+            cmd.bindComputePipeline(*m_bakePipeline);
+            cmd.bindStorageTextureMip(0, *m_albedoHeightArray, 0);
+            cmd.bindStorageTextureMip(1, *m_normalORMArray, 0);
+            glm::ivec4 pc(static_cast<int32_t>(layerOffset), 0, 0, 0);
+            cmd.pushConstants(rhi::ShaderStage::Compute, &pc, sizeof(glm::ivec4));
+            cmd.dispatch(m_resolution / 8, m_resolution / 8, batchLayers);
+        });
+    }
+
     device.executeImmediateCompute([&](rhi::RHICommandList& cmd) {
-        cmd.textureBarrier(*m_albedoHeightArray, rhi::TextureLayout::Undefined, rhi::TextureLayout::General);
-        cmd.textureBarrier(*m_normalORMArray, rhi::TextureLayout::Undefined, rhi::TextureLayout::General);
-
-        cmd.bindComputePipeline(*m_bakePipeline);
-        cmd.bindStorageTextureMip(0, *m_albedoHeightArray, 0);
-        cmd.bindStorageTextureMip(1, *m_normalORMArray, 0);
-        cmd.dispatch(m_resolution / 8, m_resolution / 8, LAYER_COUNT);
-
         cmd.textureBarrier(*m_albedoHeightArray, rhi::TextureLayout::General, rhi::TextureLayout::General);
         cmd.textureBarrier(*m_normalORMArray, rhi::TextureLayout::General, rhi::TextureLayout::General);
 

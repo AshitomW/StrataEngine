@@ -288,7 +288,7 @@ void RayTracingManager::dispatchShadowsAndGI(
         cmd.bindTexture(0, *m_rtShadowRaw, *m_linearSampler);
         cmd.bindTexture(1, sceneDepth, *m_pointSampler);
         cmd.bindStorageTexture(2, *m_rtShadowDenoised);
-        glm::vec4 pc(1.25f, 0.015f, 1.0f, 0.0f);
+        glm::vec4 pc(1.5f, 0.06f, 1.0f, 0.0f);
         cmd.pushConstants(rhi::ShaderStage::Compute, &pc, sizeof(glm::vec4));
         cmd.dispatch((m_halfW + 7) / 8, (m_halfH + 7) / 8, 1);
         cmd.textureBarrier(*m_rtShadowDenoised, rhi::TextureLayout::General, rhi::TextureLayout::ShaderReadOnly);
@@ -310,9 +310,10 @@ void RayTracingManager::dispatchShadowsAndGI(
         cmd.bindTexture(0, *m_rtGIRaw, *m_linearSampler);
         cmd.bindTexture(1, sceneDepth, *m_pointSampler);
         cmd.bindStorageTexture(2, *m_rtGIDenoised);
-        glm::vec4 pc(1.5f, 0.025f, 1.0f, 0.0f);
+        glm::vec4 pc(1.5f, 0.08f, 1.0f, 0.0f);
         cmd.pushConstants(rhi::ShaderStage::Compute, &pc, sizeof(glm::vec4));
         cmd.dispatch((m_quarterW + 7) / 8, (m_quarterH + 7) / 8, 1);
         cmd.textureBarrier(*m_rtGIDenoised, rhi::TextureLayout::General, rhi::TextureLayout::ShaderReadOnly);
     }
 }
+
