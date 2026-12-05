@@ -141,6 +141,8 @@ set(ENGINE_SOURCES
     src/main.cpp
     src/app/Application.cpp
     src/camera/Camera.cpp
+    src/plugin/ContentPackManager.cpp
+    src/plugin/PluginManager.cpp
     src/renderer/AtmosphereRenderer.cpp
     src/renderer/FoliageRenderer.cpp
     src/renderer/GTAORenderer.cpp
@@ -206,8 +208,17 @@ endif()
 target_link_libraries(strata PRIVATE
     strata_imgui
     glfw
+    ${CMAKE_DL_LIBS}
 )
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(strata PRIVATE -Wall -Wextra)
 endif()
+
+# Sample native plugin target (verifies C-ABI plugin SDK)
+add_library(strata_sample_plugin SHARED plugins/sample_plugin/SamplePlugin.cpp)
+target_include_directories(strata_sample_plugin PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+set_target_properties(strata_sample_plugin PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins"
+)

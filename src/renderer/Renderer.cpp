@@ -2,6 +2,7 @@
 #include "imgui.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <random>
 
 namespace {
@@ -16,7 +17,7 @@ struct BloomUpPC {
 
 } // namespace
 
-Renderer::Renderer(rhi::RHIDevice& device, GLFWwindow* window)
+Renderer::Renderer(rhi::RHIDevice& device, GLFWwindow* window, const std::string& extraPluginDir)
     : m_device(device) {
     rhi::SamplerDesc sampDesc{};
     sampDesc.minFilter = rhi::Filter::Linear;
@@ -58,10 +59,18 @@ Renderer::Renderer(rhi::RHIDevice& device, GLFWwindow* window)
 
     createScreenResources(device.getSwapchainWidth(), device.getSwapchainHeight());
     m_device.initImGui(window);
+
+    m_pluginManager = std::make_unique<PluginManager>(device);
+    m_pluginManager->scanAndLoad(extraPluginDir);
+
+    m_contentPackManager = std::make_unique<ContentPackManager>();
+    m_contentPackManager->scanDefaultDirectories(extraPluginDir);
 }
 
 Renderer::~Renderer() {
     m_device.waitIdle();
+    m_pluginManager.reset();
+    m_contentPackManager.reset();
     m_device.shutdownImGui();
 }
 
@@ -516,6 +525,43 @@ void Renderer::drawImGui(const Camera& camera, ChunkManager& chunkManager, Terra
             ImGui::SliderInt("Chunk Stream Budget / Frame", &config.chunkBudgetPerFrame, 1, 32);
         }
 
+        if (ImGui::CollapsingHeader("Plugins & Content Packs")) {
+            auto& plugins = m_pluginManager->getPlugins();
+            ImGui::Text("Native Plugins (%zu)", plugins.size());
+            for (auto& p : plugins) {
+                std::string label = p.name + " v" + p.version + "##" + p.id;
+                ImGui::Checkbox(label.c_str(), &p.enabled);
+            }
+            m_pluginManager->drawPluginImGuiPanels();
+
+            ImGui::Separator();
+            const auto& packs = m_contentPackManager->getPacks();
+            ImGui::Text("Content Packs (%zu)", packs.size());
+            for (size_t i = 0; i < packs.size(); ++i) {
+                const auto& pk = packs[i];
+                ImGui::Text("%s (%s)", pk.name.c_str(), pk.type.c_str());
+                ImGui::SameLine();
+                std::string btn = (pk.applied ? "Reapply##" : "Apply##") + pk.id;
+                if (ImGui::SmallButton(btn.c_str())) {
+                    if (m_contentPackManager->applyPack(i, m_device, *m_materialLibrary, config, hudInfo.presetName)) {
+                        needsRegen = true;
+                    }
+                }
+            }
+
+            auto packBiomes = m_contentPackManager->getAllBiomes();
+            if (!packBiomes.empty() && ImGui::TreeNode("Pack Biome Presets")) {
+                for (size_t i = 0; i < packBiomes.size(); ++i) {
+                    const auto& b = packBiomes[i];
+                    if (ImGui::Button((b.name + "##packbiome" + std::to_string(i)).c_str())) {
+                        m_contentPackManager->applyBiomePreset(b, config, hudInfo.presetName);
+                        needsRegen = true;
+                    }
+                }
+                ImGui::TreePop();
+            }
+        }
+
         if (needsRegen) {
             chunkManager.regenerateAll(m_device, config);
         }
@@ -573,6 +619,24 @@ bool Renderer::renderFrame(
     drawImGui(camera, chunkManager, config, hudInfo);
 
     Atmosphere::State sky = Atmosphere::compute(config.timeOfDay);
+
+    StrataFrameInfo pluginFrame{};
+    pluginFrame.frameIndex = frameIndex;
+    pluginFrame.width = swW;
+    pluginFrame.height = swH;
+    pluginFrame.deltaTime = dt;
+    pluginFrame.elapsedTime = time;
+    glm::vec3 camPos = camera.getPosition();
+    pluginFrame.cameraPos[0] = camPos.x;
+    pluginFrame.cameraPos[1] = camPos.y;
+    pluginFrame.cameraPos[2] = camPos.z;
+    std::memcpy(pluginFrame.viewProj, &m_currentUBO.viewProj[0][0], sizeof(float) * 16);
+    std::memcpy(pluginFrame.prevViewProj, &m_currentUBO.viewProj[0][0], sizeof(float) * 16);
+    pluginFrame.cmdList = cmd;
+    pluginFrame.hdrColor = m_hdrColor.get();
+    pluginFrame.sceneDepth = m_sceneDepth.get();
+
+    m_pluginManager->dispatchHooks(STRATA_HOOK_PRE_COMPUTE, pluginFrame);
 
     cmd->beginPassTimer("TerrainCompute");
     chunkManager.recordDirtyChunkCompute(*cmd, config, static_cast<uint32_t>(std::max(1, config.chunkBudgetPerFrame)));
@@ -650,6 +714,8 @@ bool Renderer::renderFrame(
     cmd->endRenderPass();
     cmd->endPassTimer();
 
+    m_pluginManager->dispatchHooks(STRATA_HOOK_POST_OPAQUE, pluginFrame);
+
     bool hasWaterPass = (config.showWater && !config.wireframe);
     bool hasPrecipPass = (config.precipitationIntensity > 0.01f && config.precipitationType >= 0.5f && !config.wireframe);
 
@@ -689,6 +755,8 @@ bool Renderer::renderFrame(
         cmd->endPassTimer();
     }
 
+    m_pluginManager->dispatchHooks(STRATA_HOOK_POST_WATER, pluginFrame);
+
     // 4. Barriers + Half-Res GTAO + Quarter-Res Volumetric God-Rays + Bloom Pyramid
     cmd->textureBarrier(*m_hdrColor, rhi::TextureLayout::ColorAttachment, rhi::TextureLayout::ShaderReadOnly);
     cmd->textureBarrier(*m_sceneDepth, rhi::TextureLayout::DepthAttachment, rhi::TextureLayout::ShaderReadOnly);
@@ -704,6 +772,8 @@ bool Renderer::renderFrame(
     cmd->beginPassTimer("Bloom");
     runBloomPasses(*cmd, config);
     cmd->endPassTimer();
+
+    m_pluginManager->dispatchHooks(STRATA_HOOK_PRE_POSTPROCESS, pluginFrame);
 
     // 5. Final Swapchain Pass: AgX/ACES + Bloom + GTAO + ImGui
     cmd->beginPassTimer("PostProcess&UI");
@@ -734,6 +804,9 @@ bool Renderer::renderFrame(
         : *m_blackFallbackTex;
     cmd->bindTexture(4, godRaySrc, m_volumetricRenderer->getLinearSampler());
     cmd->draw(3, 1, 0);
+
+    m_pluginManager->dispatchHooks(STRATA_HOOK_POST_TONEMAP, pluginFrame);
+    m_pluginManager->dispatchHooks(STRATA_HOOK_OVERLAY_UI, pluginFrame);
 
     m_device.renderImGui(*cmd);
     cmd->endRenderPass();

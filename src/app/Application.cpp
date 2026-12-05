@@ -7,7 +7,7 @@
 #include <random>
 #include <stdexcept>
 
-Application::Application(int width, int height, const char* title, rhi::BackendType backend)
+Application::Application(int width, int height, const char* title, rhi::BackendType backend, const std::string& extraPluginDir)
     : m_width(width), m_height(height), m_title(title), m_backend(backend) {
     initWindow();
 
@@ -21,7 +21,7 @@ Application::Application(int width, int height, const char* title, rhi::BackendT
 
     m_chunkManager = std::make_unique<ChunkManager>(*m_device, m_config.viewRadius);
 
-    m_renderer = std::make_unique<Renderer>(*m_device, m_window);
+    m_renderer = std::make_unique<Renderer>(*m_device, m_window, extraPluginDir);
     m_camera->setAspectRatio(m_renderer->getAspectRatio());
 
     m_chunkManager->regenerateAll(*m_device, m_config);

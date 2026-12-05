@@ -17,6 +17,8 @@
 #include "camera/Camera.hpp"
 #include "terrain/ChunkManager.hpp"
 #include "terrain/TerrainTypes.hpp"
+#include "plugin/ContentPackManager.hpp"
+#include "plugin/PluginManager.hpp"
 #include <array>
 #include <memory>
 #include <string>
@@ -64,7 +66,7 @@ public:
     static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
     static constexpr uint32_t BLOOM_MIP_COUNT = 5;
 
-    Renderer(rhi::RHIDevice& device, GLFWwindow* window);
+    Renderer(rhi::RHIDevice& device, GLFWwindow* window, const std::string& extraPluginDir = "");
     ~Renderer();
 
     Renderer(const Renderer&) = delete;
@@ -80,6 +82,9 @@ public:
     );
 
     float getAspectRatio() const;
+
+    PluginManager& getPluginManager() { return *m_pluginManager; }
+    ContentPackManager& getContentPackManager() { return *m_contentPackManager; }
 
 private:
     void createUBOBuffers();
@@ -102,6 +107,8 @@ private:
     std::unique_ptr<SkyRenderer> m_skyRenderer;
     std::unique_ptr<VolumetricRenderer> m_volumetricRenderer;
     std::unique_ptr<WaterRenderer> m_waterRenderer;
+    std::unique_ptr<PluginManager> m_pluginManager;
+    std::unique_ptr<ContentPackManager> m_contentPackManager;
     GlobalUBO m_currentUBO{};
 
     std::array<std::unique_ptr<rhi::RHIBuffer>, MAX_FRAMES_IN_FLIGHT> m_uboBuffers;

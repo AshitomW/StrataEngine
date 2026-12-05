@@ -11,6 +11,7 @@ int main(int argc, char** argv) {
         rhi::BackendType backend = rhi::BackendType::Vulkan;
 #endif
         bool smokeTest = false;
+        std::string extraPluginDir;
 
         for (int i = 1; i < argc; ++i) {
             std::string arg = argv[i];
@@ -26,6 +27,8 @@ int main(int argc, char** argv) {
                 }
             } else if (arg == "--smoke-test") {
                 smokeTest = true;
+            } else if (arg == "--plugin-dir" && i + 1 < argc) {
+                extraPluginDir = argv[++i];
             }
         }
 
@@ -33,7 +36,8 @@ int main(int argc, char** argv) {
             EngineConstants::Window::DEFAULT_WIDTH,
             EngineConstants::Window::DEFAULT_HEIGHT,
             EngineConstants::Window::TITLE,
-            backend
+            backend,
+            extraPluginDir
         );
 
         if (smokeTest) {
