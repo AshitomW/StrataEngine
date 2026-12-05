@@ -15,6 +15,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -53,7 +54,14 @@ std::string readMetalShaderSource(const std::string& baseName) {
     throw std::runtime_error("Failed to open Metal shader file: " + filename);
 }
 
-std::unordered_map<std::string, uint32_t> readMetalBindingMap(const std::string& baseName) {
+struct MetalBindingMap {
+    std::unordered_map<std::string, uint32_t> tex;
+    std::unordered_map<std::string, uint32_t> ssbo;
+    std::unordered_map<std::string, uint32_t> ubo;
+    std::unordered_map<std::string, uint32_t> as;
+};
+
+MetalBindingMap readMetalBindingMap(const std::string& baseName) {
     if (baseName.empty()) return {};
     const std::string filename = "shaders/" + baseName + ".metal.map";
     const std::vector<std::filesystem::path> searchPaths = {
@@ -68,11 +76,22 @@ std::unordered_map<std::string, uint32_t> readMetalBindingMap(const std::string&
     for (const auto& path : searchPaths) {
         std::ifstream file(path);
         if (file.is_open()) {
-            std::unordered_map<std::string, uint32_t> result;
-            std::string name;
-            uint32_t binding = 0;
-            while (file >> name >> binding) {
-                result[name] = binding;
+            MetalBindingMap result;
+            std::string line;
+            while (std::getline(file, line)) {
+                if (line.empty()) continue;
+                std::istringstream iss(line);
+                std::string tok1, tok2;
+                uint32_t binding = 0;
+                if (!(iss >> tok1 >> tok2)) continue;
+                if (iss >> binding) {
+                    if (tok1 == "tex") result.tex[tok2] = binding;
+                    else if (tok1 == "ssbo") result.ssbo[tok2] = binding;
+                    else if (tok1 == "ubo") result.ubo[tok2] = binding;
+                    else if (tok1 == "as") result.as[tok2] = binding;
+                } else {
+                    result.tex[tok1] = static_cast<uint32_t>(std::stoul(tok2));
+                }
             }
             return result;
         }
@@ -83,17 +102,49 @@ std::unordered_map<std::string, uint32_t> readMetalBindingMap(const std::string&
 
 MTLPixelFormat toMTLPixelFormat(Format fmt) {
     switch (fmt) {
-        case Format::RGBA8_UNORM: return MTLPixelFormatRGBA8Unorm;
-        case Format::BGRA8_SRGB:  return MTLPixelFormatBGRA8Unorm_sRGB;
-        case Format::RGBA16F:     return MTLPixelFormatRGBA16Float;
-        case Format::R16F:        return MTLPixelFormatR16Float;
-        case Format::RG16F:       return MTLPixelFormatRG16Float;
-        case Format::D32F:        return MTLPixelFormatDepth32Float;
-        case Format::R32F:        return MTLPixelFormatR32Float;
-        case Format::RG32F:       return MTLPixelFormatRG32Float;
-        case Format::RGBA32F:     return MTLPixelFormatRGBA32Float;
-        default:                  return MTLPixelFormatRGBA16Float;
+        case Format::RGBA8_UNORM:    return MTLPixelFormatRGBA8Unorm;
+        case Format::RGBA8_SRGB:     return MTLPixelFormatRGBA8Unorm_sRGB;
+        case Format::BGRA8_SRGB:     return MTLPixelFormatBGRA8Unorm_sRGB;
+        case Format::RGB10A2_UNORM:  return MTLPixelFormatRGB10A2Unorm;
+        case Format::RGBA16F:        return MTLPixelFormatRGBA16Float;
+        case Format::R16F:           return MTLPixelFormatR16Float;
+        case Format::RG16F:          return MTLPixelFormatRG16Float;
+        case Format::R8_UNORM:       return MTLPixelFormatR8Unorm;
+        case Format::D32F:           return MTLPixelFormatDepth32Float;
+        case Format::R32F:           return MTLPixelFormatR32Float;
+        case Format::RG32F:          return MTLPixelFormatRG32Float;
+        case Format::RGBA32F:        return MTLPixelFormatRGBA32Float;
+        case Format::BC7_UNORM:      return MTLPixelFormatBC7_RGBAUnorm;
+        case Format::BC7_SRGB:       return MTLPixelFormatBC7_RGBAUnorm_sRGB;
+        case Format::BC5_UNORM:      return MTLPixelFormatBC5_RGUnorm;
+        case Format::ASTC_4x4_UNORM: return MTLPixelFormatASTC_4x4_LDR;
+        case Format::ASTC_4x4_SRGB:  return MTLPixelFormatASTC_4x4_sRGB;
+        default:                     return MTLPixelFormatRGBA16Float;
     }
+}
+
+uint32_t getFormatBytesPerRow(Format fmt, uint32_t width) {
+    switch (fmt) {
+        case Format::R8_UNORM:      return width * 1;
+        case Format::R16F:          return width * 2;
+        case Format::RG16F:         return width * 4;
+        case Format::RGBA8_UNORM:
+        case Format::RGBA8_SRGB:
+        case Format::BGRA8_SRGB:
+        case Format::RGB10A2_UNORM:
+        case Format::R32F:
+        case Format::D32F:          return width * 4;
+        case Format::RGBA16F:
+        case Format::RG32F:         return width * 8;
+        case Format::RGB32F:        return width * 12;
+        case Format::RGBA32F:       return width * 16;
+        case Format::BC7_UNORM:
+        case Format::BC7_SRGB:
+        case Format::BC5_UNORM:
+        case Format::ASTC_4x4_UNORM:
+        case Format::ASTC_4x4_SRGB: return std::max(1u, (width + 3u) / 4u) * 16u;
+    }
+    return width * 4;
 }
 
 MTLSamplerMinMagFilter toMTLFilter(Filter f) {
@@ -217,16 +268,33 @@ public:
         if (!m_texture) {
             throw std::runtime_error("Failed to create Metal texture");
         }
+        m_mipViews.resize(std::max(1u, desc.mipLevels), nil);
     }
 
     uint32_t getWidth() const override { return m_desc.width; }
     uint32_t getHeight() const override { return m_desc.height; }
+    uint32_t getMipLevels() const override { return m_desc.mipLevels; }
+    uint32_t getArrayLayers() const override { return m_desc.arrayLayers; }
     Format getFormat() const override { return m_desc.format; }
     id<MTLTexture> getMTLTexture() const { return m_texture; }
+
+    id<MTLTexture> getMipView(uint32_t mipLevel) const {
+        if (m_desc.mipLevels <= 1) return m_texture;
+        uint32_t clamped = std::min(mipLevel, m_desc.mipLevels - 1u);
+        if (m_mipViews[clamped] != nil) return m_mipViews[clamped];
+        NSUInteger slices = (m_desc.type == TextureType::Cube) ? 6 : m_desc.arrayLayers;
+        id<MTLTexture> view = [m_texture newTextureViewWithPixelFormat:m_texture.pixelFormat
+                                                          textureType:m_texture.textureType
+                                                               levels:NSMakeRange(clamped, 1)
+                                                               slices:NSMakeRange(0, slices)];
+        m_mipViews[clamped] = view;
+        return view;
+    }
 
 private:
     TextureDesc m_desc;
     id<MTLTexture> m_texture = nil;
+    mutable std::vector<id<MTLTexture>> m_mipViews;
 };
 
 class MetalRHISampler final : public RHISampler {
@@ -255,8 +323,12 @@ private:
 class MetalRHIPipeline final : public RHIPipeline {
 public:
     static constexpr size_t MAX_TEX_SLOTS = 12;
+    static constexpr size_t MAX_SSBO_SLOTS = 8;
 
     MetalRHIPipeline() {
+        vertSsboSlots.fill(-1);
+        fragSsboSlots.fill(-1);
+        compSsboSlots.fill(-1);
         vertTexSlot.fill(-1);
         vertSampSlot.fill(-1);
         fragTexSlot.fill(-1);
@@ -279,10 +351,11 @@ public:
 
     int32_t vertUboSlot = -1;
     int32_t fragUboSlot = -1;
-    int32_t vertSsboSlot = -1;
-    int32_t fragSsboSlot = -1;
+    std::array<int32_t, MAX_SSBO_SLOTS> vertSsboSlots{};
+    std::array<int32_t, MAX_SSBO_SLOTS> fragSsboSlots{};
     int32_t vertPcSlot = -1;
     int32_t fragPcSlot = -1;
+    int32_t fragAsSlot = -1;
     std::array<int32_t, MAX_TEX_SLOTS> vertTexSlot{};
     std::array<int32_t, MAX_TEX_SLOTS> vertSampSlot{};
     std::array<int32_t, MAX_TEX_SLOTS> fragTexSlot{};
@@ -293,32 +366,42 @@ public:
     uint32_t localSizeY = 16;
     uint32_t localSizeZ = 1;
     int32_t compUboSlot = -1;
-    int32_t compSsboSlot = -1;
+    std::array<int32_t, MAX_SSBO_SLOTS> compSsboSlots{};
     int32_t compPcSlot = -1;
+    int32_t compAsSlot = -1;
     std::array<int32_t, MAX_TEX_SLOTS> compTexSlot{};
     std::array<int32_t, MAX_TEX_SLOTS> compSampSlot{};
 };
 
 class MetalRHICommandList final : public RHICommandList {
 public:
-    MetalRHICommandList(id<MTLCommandBuffer> cmdBuf, MTLRenderPassDescriptor* rpDesc)
-        : m_cmdBuf(cmdBuf), m_rpDesc(rpDesc) {}
+    MetalRHICommandList(id<MTLCommandBuffer> cmdBuf, MTLRenderPassDescriptor* rpDesc, std::vector<GpuPassTiming>* passTimingsOut = nullptr)
+        : m_cmdBuf(cmdBuf), m_rpDesc(rpDesc), m_passTimingsOut(passTimingsOut) {}
 
     ~MetalRHICommandList() override {
+        endPassTimer();
         endActiveEncoders();
     }
 
     void beginRenderPass(const RenderPassDesc& desc) override {
         endActiveEncoders();
         MTLRenderPassDescriptor* rpd = m_rpDesc;
-        if (desc.colorTarget != nullptr || desc.depthTarget != nullptr) {
+        bool hasOffscreenTargets = (desc.colorTargetCount > 0 || desc.colorTarget != nullptr || desc.depthTarget != nullptr);
+        if (hasOffscreenTargets) {
             rpd = [MTLRenderPassDescriptor renderPassDescriptor];
-            if (desc.colorTarget != nullptr) {
-                const auto& mtlColor = static_cast<const MetalRHITexture&>(*desc.colorTarget);
-                rpd.colorAttachments[0].texture = mtlColor.getMTLTexture();
-                rpd.colorAttachments[0].clearColor = MTLClearColorMake(desc.clearColor.r, desc.clearColor.g, desc.clearColor.b, desc.clearColor.a);
-                rpd.colorAttachments[0].loadAction = desc.clearColorEnable ? MTLLoadActionClear : MTLLoadActionLoad;
-                rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+            uint32_t colorCount = (desc.colorTargetCount > 0)
+                ? std::min(desc.colorTargetCount, 4u)
+                : ((desc.colorTarget != nullptr) ? 1u : 0u);
+            for (uint32_t i = 0; i < colorCount; ++i) {
+                RHITexture* target = (desc.colorTargetCount > 0) ? desc.colorTargets[i] : desc.colorTarget;
+                if (!target) continue;
+                const auto& mtlColor = static_cast<const MetalRHITexture&>(*target);
+                rpd.colorAttachments[i].texture = mtlColor.getMTLTexture();
+                rpd.colorAttachments[i].clearColor = (i == 0)
+                    ? MTLClearColorMake(desc.clearColor.r, desc.clearColor.g, desc.clearColor.b, desc.clearColor.a)
+                    : MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
+                rpd.colorAttachments[i].loadAction = desc.clearColorEnable ? MTLLoadActionClear : MTLLoadActionLoad;
+                rpd.colorAttachments[i].storeAction = MTLStoreActionStore;
             }
 
             if (desc.depthTarget != nullptr) {
@@ -417,20 +500,25 @@ public:
     }
 
     void bindStorageBuffer(uint32_t slot, const RHIBuffer& buffer) override {
-        (void)slot;
-        if (!m_currentPipeline) return;
+        if (!m_currentPipeline || slot >= MetalRHIPipeline::MAX_SSBO_SLOTS) return;
         const auto& mtlBuf = static_cast<const MetalRHIBuffer&>(buffer);
         id<MTLBuffer> buf = mtlBuf.getMTLBuffer();
         if (m_currentPipeline->isCompute) {
-            if (m_computeEncoder && m_currentPipeline->compSsboSlot >= 0) {
-                [m_computeEncoder setBuffer:buf offset:0 atIndex:static_cast<NSUInteger>(m_currentPipeline->compSsboSlot)];
+            if (m_computeEncoder) {
+                int32_t bs = m_currentPipeline->compSsboSlots[slot];
+                if (bs < 0 && slot == 0) bs = m_currentPipeline->compSsboSlots[0];
+                if (bs >= 0) {
+                    [m_computeEncoder setBuffer:buf offset:0 atIndex:static_cast<NSUInteger>(bs)];
+                }
             }
         } else if (m_renderEncoder) {
-            if (m_currentPipeline->vertSsboSlot >= 0) {
-                [m_renderEncoder setVertexBuffer:buf offset:0 atIndex:static_cast<NSUInteger>(m_currentPipeline->vertSsboSlot)];
+            int32_t vs = m_currentPipeline->vertSsboSlots[slot];
+            int32_t fs = m_currentPipeline->fragSsboSlots[slot];
+            if (vs >= 0) {
+                [m_renderEncoder setVertexBuffer:buf offset:0 atIndex:static_cast<NSUInteger>(vs)];
             }
-            if (m_currentPipeline->fragSsboSlot >= 0) {
-                [m_renderEncoder setFragmentBuffer:buf offset:0 atIndex:static_cast<NSUInteger>(m_currentPipeline->fragSsboSlot)];
+            if (fs >= 0) {
+                [m_renderEncoder setFragmentBuffer:buf offset:0 atIndex:static_cast<NSUInteger>(fs)];
             }
         }
     }
@@ -439,23 +527,14 @@ public:
         if (!m_currentPipeline || slot >= MetalRHIPipeline::MAX_TEX_SLOTS) return;
         const auto& mtlTex = static_cast<const MetalRHITexture&>(texture);
         const auto& mtlSamp = static_cast<const MetalRHISampler&>(sampler);
-        if (m_currentPipeline->isCompute) {
-            if (m_computeEncoder) {
-                int32_t ts = m_currentPipeline->compTexSlot[slot];
-                int32_t ss = m_currentPipeline->compSampSlot[slot];
-                if (ts >= 0) [m_computeEncoder setTexture:mtlTex.getMTLTexture() atIndex:static_cast<NSUInteger>(ts)];
-                if (ss >= 0) [m_computeEncoder setSamplerState:mtlSamp.getMTLSampler() atIndex:static_cast<NSUInteger>(ss)];
-            }
-        } else if (m_renderEncoder) {
-            int32_t vts = m_currentPipeline->vertTexSlot[slot];
-            int32_t vss = m_currentPipeline->vertSampSlot[slot];
-            if (vts >= 0) [m_renderEncoder setVertexTexture:mtlTex.getMTLTexture() atIndex:static_cast<NSUInteger>(vts)];
-            if (vss >= 0) [m_renderEncoder setVertexSamplerState:mtlSamp.getMTLSampler() atIndex:static_cast<NSUInteger>(vss)];
-            int32_t fts = m_currentPipeline->fragTexSlot[slot];
-            int32_t fss = m_currentPipeline->fragSampSlot[slot];
-            if (fts >= 0) [m_renderEncoder setFragmentTexture:mtlTex.getMTLTexture() atIndex:static_cast<NSUInteger>(fts)];
-            if (fss >= 0) [m_renderEncoder setFragmentSamplerState:mtlSamp.getMTLSampler() atIndex:static_cast<NSUInteger>(fss)];
-        }
+        bindTextureRaw(slot, mtlTex.getMTLTexture(), mtlSamp.getMTLSampler());
+    }
+
+    void bindTextureMip(uint32_t slot, const RHITexture& texture, const RHISampler& sampler, uint32_t mipLevel) override {
+        if (!m_currentPipeline || slot >= MetalRHIPipeline::MAX_TEX_SLOTS) return;
+        const auto& mtlTex = static_cast<const MetalRHITexture&>(texture);
+        const auto& mtlSamp = static_cast<const MetalRHISampler&>(sampler);
+        bindTextureRaw(slot, mtlTex.getMipView(mipLevel), mtlSamp.getMTLSampler());
     }
 
     void bindStorageTexture(uint32_t slot, const RHITexture& texture) override {
@@ -464,6 +543,15 @@ public:
         int32_t ts = m_currentPipeline->compTexSlot[slot];
         if (ts >= 0) {
             [m_computeEncoder setTexture:mtlTex.getMTLTexture() atIndex:static_cast<NSUInteger>(ts)];
+        }
+    }
+
+    void bindStorageTextureMip(uint32_t slot, const RHITexture& texture, uint32_t mipLevel) override {
+        if (!m_computeEncoder || !m_currentPipeline || slot >= MetalRHIPipeline::MAX_TEX_SLOTS) return;
+        const auto& mtlTex = static_cast<const MetalRHITexture&>(texture);
+        int32_t ts = m_currentPipeline->compTexSlot[slot];
+        if (ts >= 0) {
+            [m_computeEncoder setTexture:mtlTex.getMipView(mipLevel) atIndex:static_cast<NSUInteger>(ts)];
         }
     }
 
@@ -517,11 +605,33 @@ public:
                                  instanceCount:static_cast<NSUInteger>(instanceCount)];
     }
 
+    void drawIndexedIndirect(const RHIBuffer& argBuffer, size_t offset, uint32_t drawCount) override {
+        if (!m_renderEncoder || !m_boundIndexBuffer) return;
+        const auto& mtlArg = static_cast<const MetalRHIBuffer&>(argBuffer);
+        for (uint32_t i = 0; i < drawCount; ++i) {
+            [m_renderEncoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle
+                                         indexType:MTLIndexTypeUInt32
+                                       indexBuffer:m_boundIndexBuffer
+                                 indexBufferOffset:0
+                                    indirectBuffer:mtlArg.getMTLBuffer()
+                              indirectBufferOffset:static_cast<NSUInteger>(offset + i * 20u)];
+        }
+    }
+
     void dispatch(uint32_t groupX, uint32_t groupY, uint32_t groupZ) override {
         if (!m_computeEncoder || !m_currentPipeline) return;
         MTLSize groups = MTLSizeMake(groupX, groupY, groupZ);
         MTLSize threads = MTLSizeMake(m_currentPipeline->localSizeX, m_currentPipeline->localSizeY, m_currentPipeline->localSizeZ);
         [m_computeEncoder dispatchThreadgroups:groups threadsPerThreadgroup:threads];
+    }
+
+    void dispatchIndirect(const RHIBuffer& argBuffer, size_t offset) override {
+        if (!m_computeEncoder || !m_currentPipeline) return;
+        const auto& mtlArg = static_cast<const MetalRHIBuffer&>(argBuffer);
+        MTLSize threads = MTLSizeMake(m_currentPipeline->localSizeX, m_currentPipeline->localSizeY, m_currentPipeline->localSizeZ);
+        [m_computeEncoder dispatchThreadgroupsWithIndirectBuffer:mtlArg.getMTLBuffer()
+                                            indirectBufferOffset:static_cast<NSUInteger>(offset)
+                                           threadsPerThreadgroup:threads];
     }
 
     void bufferBarrier(const RHIBuffer& buffer) override {
@@ -556,6 +666,30 @@ public:
         [blit endEncoding];
     }
 
+    void generateMipmaps(RHITexture& texture) override {
+        auto& mtlTex = static_cast<MetalRHITexture&>(texture);
+        if (mtlTex.getMipLevels() <= 1) return;
+        endActiveEncoders();
+        id<MTLBlitCommandEncoder> blit = [m_cmdBuf blitCommandEncoder];
+        [blit generateMipmapsForTexture:mtlTex.getMTLTexture()];
+        [blit endEncoding];
+    }
+
+    void beginPassTimer(const char* name) override {
+        if (!m_passTimingsOut) return;
+        m_activePassName = name ? name : "Pass";
+        m_passStartTime = std::chrono::steady_clock::now();
+        m_passTimerActive = true;
+    }
+
+    void endPassTimer() override {
+        if (!m_passTimerActive || !m_passTimingsOut) return;
+        auto end = std::chrono::steady_clock::now();
+        double ms = std::chrono::duration<double, std::milli>(end - m_passStartTime).count();
+        m_passTimingsOut->push_back({m_activePassName, ms});
+        m_passTimerActive = false;
+    }
+
     void endActiveEncoders() {
         if (m_renderEncoder) {
             [m_renderEncoder endEncoding];
@@ -571,12 +705,36 @@ public:
     id<MTLRenderCommandEncoder> getRenderEncoder() const { return m_renderEncoder; }
 
 private:
+    void bindTextureRaw(uint32_t slot, id<MTLTexture> tex, id<MTLSamplerState> samp) {
+        if (m_currentPipeline->isCompute) {
+            if (m_computeEncoder) {
+                int32_t ts = m_currentPipeline->compTexSlot[slot];
+                int32_t ss = m_currentPipeline->compSampSlot[slot];
+                if (ts >= 0) [m_computeEncoder setTexture:tex atIndex:static_cast<NSUInteger>(ts)];
+                if (ss >= 0) [m_computeEncoder setSamplerState:samp atIndex:static_cast<NSUInteger>(ss)];
+            }
+        } else if (m_renderEncoder) {
+            int32_t vts = m_currentPipeline->vertTexSlot[slot];
+            int32_t vss = m_currentPipeline->vertSampSlot[slot];
+            if (vts >= 0) [m_renderEncoder setVertexTexture:tex atIndex:static_cast<NSUInteger>(vts)];
+            if (vss >= 0) [m_renderEncoder setVertexSamplerState:samp atIndex:static_cast<NSUInteger>(vss)];
+            int32_t fts = m_currentPipeline->fragTexSlot[slot];
+            int32_t fss = m_currentPipeline->fragSampSlot[slot];
+            if (fts >= 0) [m_renderEncoder setFragmentTexture:tex atIndex:static_cast<NSUInteger>(fts)];
+            if (fss >= 0) [m_renderEncoder setFragmentSamplerState:samp atIndex:static_cast<NSUInteger>(fss)];
+        }
+    }
+
     id<MTLCommandBuffer> m_cmdBuf = nil;
     MTLRenderPassDescriptor* m_rpDesc = nil;
     id<MTLRenderCommandEncoder> m_renderEncoder = nil;
     id<MTLComputeCommandEncoder> m_computeEncoder = nil;
     id<MTLBuffer> m_boundIndexBuffer = nil;
     const MetalRHIPipeline* m_currentPipeline = nullptr;
+    std::vector<GpuPassTiming>* m_passTimingsOut = nullptr;
+    std::string m_activePassName;
+    std::chrono::steady_clock::time_point m_passStartTime{};
+    bool m_passTimerActive = false;
 };
 
 } // namespace
@@ -595,6 +753,8 @@ struct MetalDevice::Impl {
     std::unordered_map<std::string, id<MTLLibrary>> libraryCache;
 
     std::atomic<double> lastGpuFrameTimeMs{0.0};
+    std::vector<GpuPassTiming> currentPassTimings;
+    std::vector<GpuPassTiming> lastPassTimings;
     uint32_t frameCounter = 0;
     bool framebufferResized = false;
     bool imGuiInitialized = false;
@@ -684,6 +844,10 @@ double MetalDevice::getLastGpuFrameTimeMs() const {
     return m_impl->lastGpuFrameTimeMs.load(std::memory_order_relaxed);
 }
 
+std::vector<GpuPassTiming> MetalDevice::getLastPassTimings() const {
+    return m_impl->lastPassTimings;
+}
+
 void MetalDevice::onResize(GLFWwindow* window) {
     (void)window;
     m_impl->framebufferResized = true;
@@ -735,6 +899,31 @@ std::unique_ptr<RHITexture> MetalDevice::createTexture(const TextureDesc& desc) 
     return std::make_unique<MetalRHITexture>(m_impl->device, desc);
 }
 
+void MetalDevice::uploadTexture(RHITexture& dst, const void* data, size_t size, uint32_t mipLevel, uint32_t arrayLayer) {
+    auto& mtlDst = static_cast<MetalRHITexture&>(dst);
+    uint32_t mw = std::max(1u, mtlDst.getWidth() >> mipLevel);
+    uint32_t mh = std::max(1u, mtlDst.getHeight() >> mipLevel);
+    uint32_t bytesPerRow = getFormatBytesPerRow(mtlDst.getFormat(), mw);
+
+    id<MTLBuffer> staging = [m_impl->device newBufferWithBytes:data
+                                                        length:static_cast<NSUInteger>(size)
+                                                       options:MTLResourceStorageModeShared];
+    id<MTLCommandBuffer> cmd = [m_impl->commandQueue commandBuffer];
+    id<MTLBlitCommandEncoder> blit = [cmd blitCommandEncoder];
+    [blit copyFromBuffer:staging
+            sourceOffset:0
+       sourceBytesPerRow:static_cast<NSUInteger>(bytesPerRow)
+     sourceBytesPerImage:static_cast<NSUInteger>(size)
+              sourceSize:MTLSizeMake(mw, mh, 1)
+               toTexture:mtlDst.getMTLTexture()
+        destinationSlice:static_cast<NSUInteger>(arrayLayer)
+        destinationLevel:static_cast<NSUInteger>(mipLevel)
+       destinationOrigin:MTLOriginMake(0, 0, 0)];
+    [blit endEncoding];
+    [cmd commit];
+    [cmd waitUntilCompleted];
+}
+
 std::unique_ptr<RHISampler> MetalDevice::createSampler(const SamplerDesc& desc) {
     return std::make_unique<MetalRHISampler>(m_impl->device, desc);
 }
@@ -781,17 +970,22 @@ std::unique_ptr<RHIPipeline> MetalDevice::createGraphicsPipeline(const GraphicsP
     }
 
     if (desc.hasColor) {
-        rpd.colorAttachments[0].pixelFormat = toMTLPixelFormat(desc.colorFormat);
-        if (desc.blendEnable) {
-            rpd.colorAttachments[0].blendingEnabled = YES;
-            rpd.colorAttachments[0].rgbBlendOperation = MTLBlendOperationAdd;
-            rpd.colorAttachments[0].alphaBlendOperation = MTLBlendOperationAdd;
-            rpd.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
-            rpd.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
-            rpd.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorOne;
-            rpd.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorZero;
+        uint32_t colorCount = std::max(1u, std::min(desc.colorAttachmentCount, 4u));
+        for (uint32_t i = 0; i < colorCount; ++i) {
+            Format fmt = (desc.colorAttachmentCount <= 1 && i == 0) ? desc.colorFormat : desc.colorFormats[i];
+            rpd.colorAttachments[i].pixelFormat = toMTLPixelFormat(fmt);
+            if (desc.blendEnable && i == 0) {
+                rpd.colorAttachments[i].blendingEnabled = YES;
+                rpd.colorAttachments[i].rgbBlendOperation = MTLBlendOperationAdd;
+                rpd.colorAttachments[i].alphaBlendOperation = MTLBlendOperationAdd;
+                rpd.colorAttachments[i].sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+                rpd.colorAttachments[i].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+                rpd.colorAttachments[i].sourceAlphaBlendFactor = MTLBlendFactorOne;
+                rpd.colorAttachments[i].destinationAlphaBlendFactor = MTLBlendFactorZero;
+            }
         }
-        if (desc.colorFormat == Format::BGRA8_SRGB) {
+        Format primaryFmt = (desc.colorAttachmentCount <= 1) ? desc.colorFormat : desc.colorFormats[0];
+        if (primaryFmt == Format::BGRA8_SRGB) {
             rpd.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
         } else {
             rpd.depthAttachmentPixelFormat = desc.hasDepth ? toMTLPixelFormat(desc.depthFormat) : MTLPixelFormatInvalid;
@@ -812,39 +1006,48 @@ std::unique_ptr<RHIPipeline> MetalDevice::createGraphicsPipeline(const GraphicsP
         throw std::runtime_error("Failed to create Metal render pipeline: " + errMsg);
     }
 
-    auto vertTexMap = readMetalBindingMap(desc.vertexShader);
-    auto fragTexMap = (desc.hasColor && !desc.fragmentShader.empty()) ? readMetalBindingMap(desc.fragmentShader) : std::unordered_map<std::string, uint32_t>{};
+    auto vertMap = readMetalBindingMap(desc.vertexShader);
+    auto fragMap = (desc.hasColor && !desc.fragmentShader.empty()) ? readMetalBindingMap(desc.fragmentShader) : MetalBindingMap{};
 
     auto parseBindings = [](NSArray<id<MTLBinding>>* bindings,
-                            const std::unordered_map<std::string, uint32_t>& texMap,
+                            const MetalBindingMap& bmap,
                             int32_t& uboSlot,
-                            int32_t& ssboSlot,
+                            std::array<int32_t, MetalRHIPipeline::MAX_SSBO_SLOTS>& ssboSlots,
                             int32_t& pcSlot,
+                            int32_t& asSlot,
                             std::array<int32_t, MetalRHIPipeline::MAX_TEX_SLOTS>& texSlots,
                             std::array<int32_t, MetalRHIPipeline::MAX_TEX_SLOTS>& sampSlots) {
         for (id<MTLBinding> b in bindings) {
+            std::string name = [b.name UTF8String];
             if (b.type == MTLBindingTypeBuffer && b.index < 16) {
-                if ([b.name isEqualToString:@"ubo"]) {
+                if (name == "ubo" || bmap.ubo.count(name)) {
                     uboSlot = static_cast<int32_t>(b.index);
-                } else if ([b.name isEqualToString:@"pc"]) {
+                } else if (name == "pc") {
                     pcSlot = static_cast<int32_t>(b.index);
-                } else if ([b.name isEqualToString:@"terrainSSBO"] || [b.name isEqualToString:@"terrainBuffer"]) {
-                    ssboSlot = static_cast<int32_t>(b.index);
+                } else if (bmap.as.count(name)) {
+                    asSlot = static_cast<int32_t>(b.index);
+                } else {
+                    auto sit = bmap.ssbo.find(name);
+                    if (sit != bmap.ssbo.end() && sit->second < MetalRHIPipeline::MAX_SSBO_SLOTS) {
+                        ssboSlots[sit->second] = static_cast<int32_t>(b.index);
+                    } else if (name == "terrainSSBO" || name == "terrainBuffer") {
+                        ssboSlots[0] = static_cast<int32_t>(b.index);
+                    }
                 }
+            } else if (b.type == MTLBindingTypeInstanceAccelerationStructure) {
+                asSlot = static_cast<int32_t>(b.index);
             } else if (b.type == MTLBindingTypeTexture) {
-                std::string name = [b.name UTF8String];
-                auto it = texMap.find(name);
-                if (it != texMap.end() && it->second < MetalRHIPipeline::MAX_TEX_SLOTS) {
+                auto it = bmap.tex.find(name);
+                if (it != bmap.tex.end() && it->second < MetalRHIPipeline::MAX_TEX_SLOTS) {
                     texSlots[it->second] = static_cast<int32_t>(b.index);
                 }
             } else if (b.type == MTLBindingTypeSampler) {
-                std::string name = [b.name UTF8String];
                 const std::string suffix = "Smplr";
                 if (name.size() > suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0) {
                     name.erase(name.size() - suffix.size());
                 }
-                auto it = texMap.find(name);
-                if (it != texMap.end() && it->second < MetalRHIPipeline::MAX_TEX_SLOTS) {
+                auto it = bmap.tex.find(name);
+                if (it != bmap.tex.end() && it->second < MetalRHIPipeline::MAX_TEX_SLOTS) {
                     sampSlots[it->second] = static_cast<int32_t>(b.index);
                 }
             }
@@ -852,8 +1055,8 @@ std::unique_ptr<RHIPipeline> MetalDevice::createGraphicsPipeline(const GraphicsP
     };
 
     if (@available(macOS 13.0, *)) {
-        parseBindings(reflection.vertexBindings, vertTexMap, pipe->vertUboSlot, pipe->vertSsboSlot, pipe->vertPcSlot, pipe->vertTexSlot, pipe->vertSampSlot);
-        parseBindings(reflection.fragmentBindings, fragTexMap, pipe->fragUboSlot, pipe->fragSsboSlot, pipe->fragPcSlot, pipe->fragTexSlot, pipe->fragSampSlot);
+        parseBindings(reflection.vertexBindings, vertMap, pipe->vertUboSlot, pipe->vertSsboSlots, pipe->vertPcSlot, pipe->fragAsSlot, pipe->vertTexSlot, pipe->vertSampSlot);
+        parseBindings(reflection.fragmentBindings, fragMap, pipe->fragUboSlot, pipe->fragSsboSlots, pipe->fragPcSlot, pipe->fragAsSlot, pipe->fragTexSlot, pipe->fragSampSlot);
     }
 
     MTLDepthStencilDescriptor* dsd = [[MTLDepthStencilDescriptor alloc] init];
@@ -891,31 +1094,39 @@ std::unique_ptr<RHIPipeline> MetalDevice::createComputePipeline(const ComputePip
         throw std::runtime_error("Failed to create Metal compute pipeline: " + errMsg);
     }
 
-    auto compTexMap = readMetalBindingMap(desc.computeShader);
+    auto compMap = readMetalBindingMap(desc.computeShader);
     if (@available(macOS 13.0, *)) {
         for (id<MTLBinding> b in reflection.bindings) {
+            std::string name = [b.name UTF8String];
             if (b.type == MTLBindingTypeBuffer) {
-                if ([b.name isEqualToString:@"ubo"]) {
+                if (name == "ubo" || compMap.ubo.count(name)) {
                     pipe->compUboSlot = static_cast<int32_t>(b.index);
-                } else if ([b.name isEqualToString:@"pc"]) {
+                } else if (name == "pc") {
                     pipe->compPcSlot = static_cast<int32_t>(b.index);
+                } else if (compMap.as.count(name)) {
+                    pipe->compAsSlot = static_cast<int32_t>(b.index);
                 } else {
-                    pipe->compSsboSlot = static_cast<int32_t>(b.index);
+                    auto sit = compMap.ssbo.find(name);
+                    if (sit != compMap.ssbo.end() && sit->second < MetalRHIPipeline::MAX_SSBO_SLOTS) {
+                        pipe->compSsboSlots[sit->second] = static_cast<int32_t>(b.index);
+                    } else if (pipe->compSsboSlots[0] < 0) {
+                        pipe->compSsboSlots[0] = static_cast<int32_t>(b.index);
+                    }
                 }
+            } else if (b.type == MTLBindingTypeInstanceAccelerationStructure) {
+                pipe->compAsSlot = static_cast<int32_t>(b.index);
             } else if (b.type == MTLBindingTypeTexture) {
-                std::string name = [b.name UTF8String];
-                auto it = compTexMap.find(name);
-                if (it != compTexMap.end() && it->second < MetalRHIPipeline::MAX_TEX_SLOTS) {
+                auto it = compMap.tex.find(name);
+                if (it != compMap.tex.end() && it->second < MetalRHIPipeline::MAX_TEX_SLOTS) {
                     pipe->compTexSlot[it->second] = static_cast<int32_t>(b.index);
                 }
             } else if (b.type == MTLBindingTypeSampler) {
-                std::string name = [b.name UTF8String];
                 const std::string suffix = "Smplr";
                 if (name.size() > suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0) {
                     name.erase(name.size() - suffix.size());
                 }
-                auto it = compTexMap.find(name);
-                if (it != compTexMap.end() && it->second < MetalRHIPipeline::MAX_TEX_SLOTS) {
+                auto it = compMap.tex.find(name);
+                if (it != compMap.tex.end() && it->second < MetalRHIPipeline::MAX_TEX_SLOTS) {
                     pipe->compSampSlot[it->second] = static_cast<int32_t>(b.index);
                 }
             }
@@ -965,16 +1176,19 @@ RHICommandList* MetalDevice::beginFrame(GLFWwindow* window, uint32_t& outFrameIn
     outFrameIndex = m_impl->frameCounter % MAX_FRAMES_IN_FLIGHT;
     m_impl->frameCounter++;
 
-    m_impl->activeCmdList = std::make_unique<MetalRHICommandList>(m_impl->currentCommandBuffer, rpd);
+    m_impl->currentPassTimings.clear();
+    m_impl->activeCmdList = std::make_unique<MetalRHICommandList>(m_impl->currentCommandBuffer, rpd, &m_impl->currentPassTimings);
     return m_impl->activeCmdList.get();
 }
 
 void MetalDevice::endFrame(GLFWwindow* window) {
     (void)window;
     if (m_impl->activeCmdList) {
+        m_impl->activeCmdList->endPassTimer();
         m_impl->activeCmdList->endActiveEncoders();
         m_impl->activeCmdList.reset();
     }
+    m_impl->lastPassTimings = std::move(m_impl->currentPassTimings);
 
     id<MTLCommandBuffer> cmdBuf = m_impl->currentCommandBuffer;
     id<CAMetalDrawable> drawable = m_impl->currentDrawable;

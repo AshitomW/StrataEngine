@@ -97,7 +97,7 @@ foreach(SHADER ${SHADERS})
         add_custom_command(
             OUTPUT ${MSL_FILE} ${MAP_FILE}
             COMMAND ${SPIRV_CROSS} ${SPV_FILE} --msl --msl-version 30000 ${MSL_EXTRA_FLAGS} --output ${MSL_FILE}
-            COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/gen_metal_map.py ${SPIRV_CROSS} ${SPV_FILE} ${MAP_FILE}
+            COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/gen_metal_map.py ${SPIRV_CROSS} ${SPV_FILE} ${MAP_FILE} ${MSL_FILE}
             DEPENDS ${SPV_FILE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/gen_metal_map.py
             COMMENT "Cross-compiling ${SHADER}.spv -> MSL + binding map"
         )

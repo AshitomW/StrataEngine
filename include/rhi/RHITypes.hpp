@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <cstddef>
 #include <string>
@@ -14,26 +15,36 @@ enum class BackendType {
 
 enum class Format {
     RGBA8_UNORM,
+    RGBA8_SRGB,
     BGRA8_SRGB,
+    RGB10A2_UNORM,
     RGBA16F,
     R16F,
     RG16F,
+    R8_UNORM,
     D32F,
     R32F,
     RG32F,
     RGB32F,
-    RGBA32F
+    RGBA32F,
+    BC7_UNORM,
+    BC7_SRGB,
+    BC5_UNORM,
+    ASTC_4x4_UNORM,
+    ASTC_4x4_SRGB
 };
 
 enum class BufferUsage : uint32_t {
-    None        = 0,
-    Vertex      = 1u << 0,
-    Index       = 1u << 1,
-    Uniform     = 1u << 2,
-    Storage     = 1u << 3,
-    Indirect    = 1u << 4,
-    TransferSrc = 1u << 5,
-    TransferDst = 1u << 6
+    None                       = 0,
+    Vertex                     = 1u << 0,
+    Index                      = 1u << 1,
+    Uniform                    = 1u << 2,
+    Storage                    = 1u << 3,
+    Indirect                   = 1u << 4,
+    TransferSrc                = 1u << 5,
+    TransferDst                = 1u << 6,
+    AccelerationStructureInput = 1u << 7,
+    AccelerationStructureStorage = 1u << 8
 };
 
 inline BufferUsage operator|(BufferUsage a, BufferUsage b) {
@@ -179,6 +190,10 @@ struct GraphicsPipelineDesc {
     bool blendEnable = false;
 
     Format colorFormat = Format::BGRA8_SRGB;
+    std::array<Format, 4> colorFormats = {
+        Format::BGRA8_SRGB, Format::RG16F, Format::R8_UNORM, Format::RGBA16F
+    };
+    uint32_t colorAttachmentCount = 1;
     Format depthFormat = Format::D32F;
     bool hasColor = true;
     bool hasDepth = true;
@@ -214,12 +229,19 @@ struct ClearColor {
 class RHITexture;
 
 struct RenderPassDesc {
-    RHITexture* colorTarget = nullptr; // nullptr = swapchain backbuffer
+    RHITexture* colorTarget = nullptr; // nullptr = swapchain backbuffer (slot 0)
+    std::array<RHITexture*, 4> colorTargets{};
+    uint32_t colorTargetCount = 0;     // 0 uses colorTarget if non-null
     RHITexture* depthTarget = nullptr; // nullptr = swapchain depth (if colorTarget == nullptr)
     ClearColor clearColor{};
     float clearDepth = 1.0f;
     bool clearColorEnable = true;
     bool clearDepthEnable = true;
+};
+
+struct GpuPassTiming {
+    std::string name;
+    double ms = 0.0;
 };
 
 } // namespace rhi

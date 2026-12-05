@@ -23,6 +23,7 @@ public:
     uint32_t getSwapchainHeight() const override { return m_height; }
     float getAspectRatio() const override;
     double getLastGpuFrameTimeMs() const override;
+    std::vector<GpuPassTiming> getLastPassTimings() const override;
 
     void onResize(GLFWwindow* window) override;
     void waitIdle() override;
@@ -31,6 +32,7 @@ public:
     void uploadBuffer(RHIBuffer& dst, const void* data, size_t size) override;
 
     std::unique_ptr<RHITexture> createTexture(const TextureDesc& desc) override;
+    void uploadTexture(RHITexture& dst, const void* data, size_t size, uint32_t mipLevel = 0, uint32_t arrayLayer = 0) override;
     std::unique_ptr<RHISampler> createSampler(const SamplerDesc& desc) override;
 
     std::unique_ptr<RHIPipeline> createGraphicsPipeline(const GraphicsPipelineDesc& desc) override;

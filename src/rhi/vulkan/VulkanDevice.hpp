@@ -46,19 +46,24 @@ public:
 
     uint32_t getWidth() const override { return m_desc.width; }
     uint32_t getHeight() const override { return m_desc.height; }
+    uint32_t getMipLevels() const override { return m_desc.mipLevels; }
+    uint32_t getArrayLayers() const override { return m_desc.arrayLayers; }
     Format getFormat() const override { return m_desc.format; }
 
     VkImage getVkImage() const { return m_image.getImage(); }
     VkImageView getVkImageView() const { return m_image.getView(); }
+    VkImageView getMipView(uint32_t mipLevel) const;
     VkFormat getVkFormat() const { return m_image.getFormat(); }
     VkImageAspectFlags getAspectMask() const { return m_aspectMask; }
     const TextureDesc& getDesc() const { return m_desc; }
 
 private:
     VulkanDevice& m_owner;
+    VkDevice m_device = VK_NULL_HANDLE;
     VulkanImage m_image;
     TextureDesc m_desc;
     VkImageAspectFlags m_aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    mutable std::vector<VkImageView> m_mipViews;
 };
 
 class VulkanRHISampler final : public RHISampler {
@@ -106,7 +111,9 @@ public:
     void bindUniformBuffer(uint32_t slot, const RHIBuffer& buffer) override;
     void bindStorageBuffer(uint32_t slot, const RHIBuffer& buffer) override;
     void bindTexture(uint32_t slot, const RHITexture& texture, const RHISampler& sampler) override;
+    void bindTextureMip(uint32_t slot, const RHITexture& texture, const RHISampler& sampler, uint32_t mipLevel) override;
     void bindStorageTexture(uint32_t slot, const RHITexture& texture) override;
+    void bindStorageTextureMip(uint32_t slot, const RHITexture& texture, uint32_t mipLevel) override;
     void pushConstants(ShaderStage stages, const void* data, size_t size) override;
 
     void bindVertexBuffer(uint32_t binding, const RHIBuffer& buffer) override;
@@ -114,11 +121,17 @@ public:
 
     void draw(uint32_t vertexCount, uint32_t instanceCount = 1, uint32_t firstVertex = 0) override;
     void drawIndexed(uint32_t indexCount, uint32_t instanceCount = 1, uint32_t firstIndex = 0) override;
+    void drawIndexedIndirect(const RHIBuffer& argBuffer, size_t offset, uint32_t drawCount) override;
     void dispatch(uint32_t groupX, uint32_t groupY, uint32_t groupZ) override;
+    void dispatchIndirect(const RHIBuffer& argBuffer, size_t offset) override;
 
     void bufferBarrier(const RHIBuffer& buffer) override;
     void textureBarrier(const RHITexture& texture, TextureLayout oldLayout, TextureLayout newLayout) override;
     void copyTexture(const RHITexture& src, const RHITexture& dst) override;
+    void generateMipmaps(RHITexture& texture) override;
+
+    void beginPassTimer(const char* name) override;
+    void endPassTimer() override;
 
     VkCommandBuffer getVkCommandBuffer() const { return m_cmd; }
 
@@ -162,6 +175,7 @@ public:
     uint32_t getSwapchainHeight() const override { return m_swapchain->getExtent().height; }
     float getAspectRatio() const override;
     double getLastGpuFrameTimeMs() const override { return m_lastGpuFrameTimeMs; }
+    std::vector<GpuPassTiming> getLastPassTimings() const override { return m_lastPassTimings; }
 
     void onResize(GLFWwindow* window) override { m_framebufferResized = true; (void)window; }
     void waitIdle() override { m_context.waitIdle(); }
@@ -170,6 +184,7 @@ public:
     void uploadBuffer(RHIBuffer& dst, const void* data, size_t size) override;
 
     std::unique_ptr<RHITexture> createTexture(const TextureDesc& desc) override;
+    void uploadTexture(RHITexture& dst, const void* data, size_t size, uint32_t mipLevel = 0, uint32_t arrayLayer = 0) override;
     std::unique_ptr<RHISampler> createSampler(const SamplerDesc& desc) override;
 
     std::unique_ptr<RHIPipeline> createGraphicsPipeline(const GraphicsPipelineDesc& desc) override;
@@ -186,11 +201,29 @@ public:
     void shutdownImGui() override;
 
     // Helpers for VulkanRHICommandList & VulkanRHITexture
+    static constexpr uint32_t MAX_PASS_TIMINGS = 24;
+    static constexpr uint32_t QUERIES_PER_FRAME = 2 + MAX_PASS_TIMINGS * 2;
+
     const VulkanContext& getContext() const { return m_context; }
     const VulkanSwapchain& getSwapchain() const { return *m_swapchain; }
     uint32_t getCurrentImageIndex() const { return m_currentImageIndex; }
-    VkRenderPass getOrCreateOffscreenRenderPass(bool hasColor, Format colorFormat, bool hasDepth, Format depthFormat, bool clearColor, bool clearDepth);
-    VkFramebuffer getOrCreateFramebuffer(VkRenderPass rp, VkImageView colorView, VkImageView depthView, uint32_t w, uint32_t h);
+    uint32_t getCurrentFrameIndex() const { return m_currentFrame; }
+    VkQueryPool getQueryPool() const { return m_queryPool; }
+    uint32_t allocPassTimerSlot(const char* name);
+    bool hasActivePassTimer() const { return m_activePassTimerSlot != UINT32_MAX; }
+    uint32_t getActivePassTimerSlot() const { return m_activePassTimerSlot; }
+    void clearActivePassTimer() { m_activePassTimerSlot = UINT32_MAX; }
+
+    VkRenderPass getOrCreateOffscreenRenderPass(
+        const Format* colorFormats, uint32_t colorCount,
+        bool hasDepth, Format depthFormat,
+        bool clearColor, bool clearDepth
+    );
+    VkFramebuffer getOrCreateFramebuffer(
+        VkRenderPass rp,
+        const VkImageView* colorViews, uint32_t colorCount,
+        VkImageView depthView, uint32_t w, uint32_t h
+    );
     void invalidateFramebuffersForView(VkImageView view);
 
 private:
@@ -216,7 +249,8 @@ private:
 
     std::unordered_map<uint64_t, vkh::RenderPassHandle> m_renderPassCache;
     struct FramebufferEntry {
-        VkImageView colorView = VK_NULL_HANDLE;
+        std::array<VkImageView, 4> colorViews{};
+        uint32_t colorCount = 0;
         VkImageView depthView = VK_NULL_HANDLE;
         VkRenderPass rp = VK_NULL_HANDLE;
         VkFramebuffer fb = VK_NULL_HANDLE;
@@ -235,7 +269,10 @@ private:
 
     VkQueryPool m_queryPool = VK_NULL_HANDLE;
     std::array<bool, MAX_FRAMES_IN_FLIGHT> m_frameHasTimestamps{};
+    std::array<std::vector<std::string>, MAX_FRAMES_IN_FLIGHT> m_framePassNames;
+    uint32_t m_activePassTimerSlot = UINT32_MAX;
     double m_lastGpuFrameTimeMs = 0.0;
+    std::vector<GpuPassTiming> m_lastPassTimings;
     bool m_imGuiInitialized = false;
 };
 

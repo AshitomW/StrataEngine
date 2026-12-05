@@ -315,5 +315,14 @@ int Application::runSmokeTest(int numFrames) {
               << " | LastGPU=" << m_device->getLastGpuFrameTimeMs() << "ms"
               << std::endl;
 
+    auto passTimings = m_device->getLastPassTimings();
+    if (!passTimings.empty()) {
+        std::cout << "[PassTimings]";
+        for (const auto& pt : passTimings) {
+            std::cout << " " << pt.name << "=" << std::fixed << std::setprecision(2) << pt.ms << "ms";
+        }
+        std::cout << std::endl;
+    }
+
     return (rendered > 0) ? 0 : 1;
 }

@@ -340,6 +340,14 @@ void Renderer::drawImGui(const Camera& camera, ChunkManager& chunkManager, Terra
             glm::vec3 pos = camera.getPosition();
             ImGui::Text("Camera: (%.1f, %.1f, %.1f)", pos.x, pos.y, pos.z);
             ImGui::Text("Mouse: %s ([Tab] to toggle)", hudInfo.mouseCaptured ? "CAPTURED" : "UNLOCKED");
+
+            auto passTimings = m_device.getLastPassTimings();
+            if (!passTimings.empty() && ImGui::TreeNode("Pass Breakdown")) {
+                for (const auto& pt : passTimings) {
+                    ImGui::Text("%-18s: %.3f ms", pt.name.c_str(), pt.ms);
+                }
+                ImGui::TreePop();
+            }
         }
 
         bool needsRegen = false;
@@ -543,8 +551,11 @@ bool Renderer::renderFrame(
 
     Atmosphere::State sky = Atmosphere::compute(config.timeOfDay);
 
+    cmd->beginPassTimer("TerrainCompute");
     chunkManager.recordDirtyChunkCompute(*cmd, config, static_cast<uint32_t>(std::max(1, config.chunkBudgetPerFrame)));
+    cmd->endPassTimer();
 
+    cmd->beginPassTimer("AtmosphereLUT");
     m_atmosphereRenderer->updateSkyView(
         *cmd,
         sky.sunDir,
@@ -553,10 +564,17 @@ bool Renderer::renderFrame(
         config.mieAnisotropy,
         config.sunIntensity
     );
+    cmd->endPassTimer();
+
+    cmd->beginPassTimer("WaterSim");
     m_waterRenderer->updateSimulation(*cmd, camera, config, time);
+    cmd->endPassTimer();
 
+    cmd->beginPassTimer("ShadowsCSM");
     m_shadowRenderer->renderShadows(*cmd, *m_uboBuffers[frameIndex], chunkManager, *m_foliageRenderer, frameIndex, config);
+    cmd->endPassTimer();
 
+    cmd->beginPassTimer("OpaquePass");
     rhi::RenderPassDesc hdrPass{};
     hdrPass.colorTarget = m_hdrColor.get();
     hdrPass.depthTarget = m_sceneDepth.get();
@@ -606,6 +624,7 @@ bool Renderer::renderFrame(
     m_skyRenderer->recordRenderCommands(frame, *m_atmosphereRenderer);
 
     cmd->endRenderPass();
+    cmd->endPassTimer();
 
     bool hasWaterPass = (config.showWater && !config.wireframe);
     bool hasPrecipPass = (config.precipitationIntensity > 0.01f && config.precipitationType >= 0.5f && !config.wireframe);
@@ -625,6 +644,7 @@ bool Renderer::renderFrame(
     }
 
     if (hasWaterPass || hasPrecipPass) {
+        cmd->beginPassTimer("Water&Precip");
         rhi::RenderPassDesc waterPass{};
         waterPass.colorTarget = m_hdrColor.get();
         waterPass.depthTarget = m_sceneDepth.get();
@@ -642,17 +662,27 @@ bool Renderer::renderFrame(
         }
 
         cmd->endRenderPass();
+        cmd->endPassTimer();
     }
 
     // 4. Barriers + Half-Res GTAO + Quarter-Res Volumetric God-Rays + Bloom Pyramid
     cmd->textureBarrier(*m_hdrColor, rhi::TextureLayout::ColorAttachment, rhi::TextureLayout::ShaderReadOnly);
     cmd->textureBarrier(*m_sceneDepth, rhi::TextureLayout::DepthAttachment, rhi::TextureLayout::ShaderReadOnly);
 
+    cmd->beginPassTimer("GTAO");
     m_gtaoRenderer->compute(*cmd, *m_sceneDepth, camera, frameIndex, config);
+    cmd->endPassTimer();
+
+    cmd->beginPassTimer("GodRays");
     m_volumetricRenderer->compute(*cmd, *m_sceneDepth, m_shadowRenderer->getShadowAtlas(), m_currentUBO, config, frameIndex);
+    cmd->endPassTimer();
+
+    cmd->beginPassTimer("Bloom");
     runBloomPasses(*cmd, config);
+    cmd->endPassTimer();
 
     // 5. Final Swapchain Pass: AgX/ACES + Bloom + GTAO + ImGui
+    cmd->beginPassTimer("PostProcess&UI");
     rhi::RenderPassDesc swapPass{};
     swapPass.colorTarget = nullptr;
     swapPass.depthTarget = nullptr;
@@ -683,6 +713,7 @@ bool Renderer::renderFrame(
 
     m_device.renderImGui(*cmd);
     cmd->endRenderPass();
+    cmd->endPassTimer();
 
     cmd->textureBarrier(*m_sceneDepth, rhi::TextureLayout::ShaderReadOnly, rhi::TextureLayout::DepthAttachment);
 
