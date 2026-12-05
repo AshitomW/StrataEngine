@@ -55,6 +55,7 @@ set(SHADERS
     gtao.comp
     gtao_blur.comp
     material_bake.comp
+    material_mipgen.comp
     postprocess.vert
     postprocess.frag
     precipitation.vert
@@ -144,6 +145,7 @@ set(ENGINE_SOURCES
     src/renderer/FoliageRenderer.cpp
     src/renderer/GTAORenderer.cpp
     src/renderer/MaterialLibrary.cpp
+    src/renderer/TextureLoader.cpp
     src/renderer/PrecipitationRenderer.cpp
     src/renderer/Renderer.cpp
     src/renderer/ShadowRenderer.cpp
@@ -196,6 +198,8 @@ if(ENABLE_METAL)
         "-framework QuartzCore"
         "-framework Foundation"
         "-framework Cocoa"
+        "-framework ImageIO"
+        "-framework CoreGraphics"
     )
 endif()
 

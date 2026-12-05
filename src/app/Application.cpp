@@ -220,7 +220,7 @@ void Application::keyCallback(GLFWwindow* window, int key, int, int action, int)
         app->m_chunkManager->setRadius(*app->m_device, app->m_config.viewRadius, app->m_config);
     } else if (key == GLFW_KEY_M) {
         int currentMode = static_cast<int>(app->m_config.debugMode);
-        currentMode = (currentMode + 1) % 4;
+        currentMode = (currentMode + 1) % 7;
         app->m_config.debugMode = static_cast<float>(currentMode);
     } else if (key == GLFW_KEY_F) {
         app->m_config.wireframe = !app->m_config.wireframe;

@@ -6,6 +6,7 @@ layout(location = 2) in vec3 inColor;
 
 layout(location = 3) in vec4 inInstancePos;
 layout(location = 4) in vec4 inInstanceParams;
+layout(location = 5) in vec2 inUV;
 
 layout(set = 0, binding = 0) uniform GlobalUBO {
     mat4 viewProj;
@@ -35,6 +36,7 @@ layout(location = 1) out vec3 outNormal;
 layout(location = 2) out vec3 outColor;
 layout(location = 3) out vec3 outLocalPos;
 layout(location = 4) flat out uint outObjType;
+layout(location = 5) out vec2 outUV;
 
 void main() {
     float scale = inInstancePos.w;
@@ -81,6 +83,7 @@ void main() {
     outColor = tintedColor;
     outLocalPos = inPosition;
     outObjType = objType;
+    outUV = inUV;
 
     gl_Position = ubo.viewProj * vec4(worldPos, 1.0);
 }

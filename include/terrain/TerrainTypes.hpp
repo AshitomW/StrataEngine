@@ -186,6 +186,11 @@ struct TerrainConfig {
     bool gtaoEnabled = true;
     float gtaoStrength = 0.75f;
     bool usePBRTextures = true;
+    int materialResolution = 1024;
+    bool pomEnabled = true;
+    float pomScale = 0.045f;
+    float heightLerpSharpness = 0.16f;
+    bool hexTilingEnabled = true;
 
     int weatherType = 1; // 0: Clear, 1: PartlyCloudy, 2: Overcast, 3: Rain, 4: Thunderstorm, 5: Snow, 6: Foggy
     bool weatherAutoTransition = true;
@@ -249,6 +254,7 @@ struct GlobalUBO {
     glm::vec4 weatherParams;
     glm::vec4 weatherParams2;
     glm::vec4 tracingParams; // x: ssrEnabled, y: godRaysIntensity, z: cdlodMorph, w: sharpenEnabled
+    glm::vec4 materialParams; // x: pomScale (0 if disabled), y: heightLerpDepth, z: hexTiling, w: mipBias/normalScale
 };
 
 struct ShadowPushConstants {

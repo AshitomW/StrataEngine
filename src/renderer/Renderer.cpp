@@ -262,6 +262,12 @@ void Renderer::updateUBO(uint32_t frameIndex, const Camera& camera, const Terrai
         config.cdlodMorph ? 1.0f : 0.0f,
         config.sharpenEnabled ? 1.0f : 0.0f
     );
+    ubo.materialParams = glm::vec4(
+        config.pomEnabled ? config.pomScale : 0.0f,
+        config.heightLerpSharpness,
+        config.hexTilingEnabled ? 1.0f : 0.0f,
+        1.18f
+    );
 
     m_currentUBO = ubo;
     m_uboBuffers[frameIndex]->copyFromHost(&ubo, sizeof(GlobalUBO));
@@ -405,7 +411,10 @@ void Renderer::drawImGui(const Camera& camera, ChunkManager& chunkManager, Terra
                 config.lodMode = lodCombo - 1;
             }
 
-            const char* debugItems[] = {"Realistic Biomes", "LOD Level Colors", "Surface Normals", "Slope Steepness"};
+            const char* debugItems[] = {
+                "Realistic Biomes", "LOD Level Colors", "Surface Normals", "Slope Steepness",
+                "Material Albedo", "PBR World Normals", "Roughness / AO / POM"
+            };
             int debugIdx = static_cast<int>(config.debugMode);
             if (ImGui::Combo("Shading Mode [M]", &debugIdx, debugItems, IM_ARRAYSIZE(debugItems))) {
                 config.debugMode = static_cast<float>(debugIdx);
@@ -425,6 +434,20 @@ void Renderer::drawImGui(const Camera& camera, ChunkManager& chunkManager, Terra
                 ImGui::SliderFloat("GTAO Strength", &config.gtaoStrength, 0.0f, 1.5f, "%.2f");
             }
             ImGui::Checkbox("Baked PBR Material Arrays", &config.usePBRTextures);
+            if (config.usePBRTextures) {
+                const char* resItems[] = {"1024x1024 (16 Layers + Mips)", "2048x2048 (16 Layers + Mips)"};
+                int resIdx = (config.materialResolution >= 2048) ? 1 : 0;
+                if (ImGui::Combo("Material Resolution", &resIdx, resItems, IM_ARRAYSIZE(resItems))) {
+                    config.materialResolution = (resIdx == 1) ? 2048 : 1024;
+                    m_materialLibrary->rebuild(m_device, static_cast<uint32_t>(config.materialResolution));
+                }
+                ImGui::Checkbox("Hex-Lattice Stochastic Tiling", &config.hexTilingEnabled);
+                ImGui::Checkbox("Parallax Occlusion Mapping (POM)", &config.pomEnabled);
+                if (config.pomEnabled) {
+                    ImGui::SliderFloat("POM Height Scale", &config.pomScale, 0.01f, 0.10f, "%.3f");
+                }
+                ImGui::SliderFloat("Height-Lerp Blend Depth", &config.heightLerpSharpness, 0.05f, 0.45f, "%.2f");
+            }
         }
 
         if (ImGui::CollapsingHeader("Lighting, Atmosphere & Post-FX")) {
@@ -596,6 +619,7 @@ bool Renderer::renderFrame(
     frame.globalUBO = m_uboBuffers[frameIndex].get();
     frame.atmosphere = m_atmosphereRenderer.get();
     frame.shadows = m_shadowRenderer.get();
+    frame.materials = m_materialLibrary.get();
     frame.opaqueColor = m_opaqueColorCopy.get();
     frame.opaqueDepth = m_opaqueDepthCopy.get();
     frame.camera = &camera;

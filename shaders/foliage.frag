@@ -5,6 +5,7 @@ layout(location = 1) in vec3 inNormal;
 layout(location = 2) in vec3 inColor;
 layout(location = 3) in vec3 inLocalPos;
 layout(location = 4) flat in uint inObjType;
+layout(location = 5) in vec2 inUV;
 
 layout(location = 0) out vec4 outColor;
 
@@ -33,6 +34,8 @@ layout(set = 0, binding = 0) uniform GlobalUBO {
 
 layout(set = 2, binding = 0) uniform sampler2D uShadowAtlas;
 layout(set = 2, binding = 1) uniform sampler2D uSkyViewLUT;
+layout(set = 2, binding = 2) uniform sampler2DArray uMaterialAlbedo;
+layout(set = 2, binding = 3) uniform sampler2DArray uMaterialNormalORM;
 
 const float PI = 3.14159265359;
 
@@ -118,40 +121,40 @@ void main() {
 
     // Back-lit subsurface scattering translucency through foliage
     vec3 backDir = normalize(L - N * 0.35);
-    float sss = pow(clamp(dot(V, -backDir), 0.0, 1.0), 3.0) * 0.45 * ubo.sunColor.a;
+    float sss = pow(clamp(dot(V, -backDir), 0.0, 1.0), 3.5) * 0.65 * ubo.sunColor.a;
+
+    bool isRock = (inObjType == 4u || inObjType == 5u);
+    bool isBark = (!isRock && inColor.r > inColor.g * 1.15 && inColor.b < inColor.g);
 
     // Subtle specular sheen
     vec3 H = normalize(L + V);
-    float spec = pow(max(dot(N, H), 0.0), 24.0) * 0.06 * step(0.0, NdotL);
+    float specPow = isRock ? 32.0 : 20.0;
+    float spec = pow(max(dot(N, H), 0.0), specPow) * 0.08 * step(0.0, NdotL);
 
     float viewDepth = max(-(ubo.view * vec4(inWorldPos, 1.0)).z, 0.0);
     float shadow = sampleShadow(inWorldPos, N, L, viewDepth);
 
-    vec3 directLight = (sunRadiance * ((NdotL * 0.85 + wrapLight) / PI + sss / PI) + sunRadiance * spec) * shadow;
-
-    vec3 skyZenithLUT  = texture(uSkyViewLUT, dirToSkyViewUV(vec3(0.0, 0.85, 0.1))).rgb;
-    vec3 skyHorizonLUT = texture(uSkyViewLUT, dirToSkyViewUV(normalize(vec3(D.x, 0.06, D.z)))).rgb;
-    vec3 skyAmb = skyZenithLUT * 0.55 + ubo.skyColorZenith.rgb * ubo.skyColorZenith.a * 0.95 + vec3(0.015, 0.022, 0.038);
-    vec3 groundAmb = skyHorizonLUT * 0.28 + ubo.skyColorHorizon.rgb * 0.25 * ubo.skyColorZenith.a + vec3(0.010, 0.012, 0.018);
-    vec3 ambient = mix(groundAmb, skyAmb, N.y * 0.5 + 0.5) * iblStrength;
-
     vec3 albedo = inColor;
-    bool isRock = (inObjType == 4u || inObjType == 5u);
-    bool isBark = (!isRock && inColor.r > inColor.g * 1.15 && inColor.b < inColor.g);
+    float foliageAO = 1.0;
 
     if (isRock) {
+        float rockLayer = (inObjType == 5u) ? 4.0 : 1.0;
+        vec4 texAlb = texture(uMaterialAlbedo, vec3(inUV * 1.4, rockLayer));
+        vec4 texNorm = texture(uMaterialNormalORM, vec3(inUV * 1.4, rockLayer));
         float rockMacro = noise3D(inWorldPos * 0.75);
-        float rockMicro = noise3D(inLocalPos * 5.2 + inWorldPos * 0.1);
-        float lichen = smoothstep(0.62, 0.85, rockMicro) * smoothstep(0.35, 0.75, N.y);
-        albedo *= mix(0.68, 1.28, rockMacro * 0.6 + rockMicro * 0.4);
-        albedo = mix(albedo, vec3(0.18, 0.22, 0.11), lichen * (inObjType == 4u ? 0.45 : 0.15));
-        N = normalize(N + vec3(rockMicro - 0.5, 0.0, rockMacro - 0.5) * 0.35);
+        float lichen = smoothstep(0.62, 0.85, texAlb.a) * smoothstep(0.35, 0.75, N.y);
+        albedo = mix(albedo, texAlb.rgb * 1.15, 0.58) * mix(0.75, 1.25, rockMacro);
+        albedo = mix(albedo, vec3(0.18, 0.22, 0.11), lichen * (inObjType == 4u ? 0.40 : 0.12));
+        foliageAO = texNorm.w;
+        vec2 txy = texNorm.xy * 2.0 - 1.0;
+        N = normalize(N + vec3(txy.x, 0.0, txy.y) * 0.42);
     } else if (isBark) {
-        float ang = atan(inLocalPos.z, inLocalPos.x);
-        float ridge = sin(ang * 9.0 + noise3D(inLocalPos * 4.0) * 2.5) * 0.5 + 0.5;
-        float knots = noise3D(vec3(ang * 2.0, inLocalPos.y * 3.5, inWorldPos.x * 0.1));
-        albedo *= mix(0.58, 1.18, ridge * 0.65 + knots * 0.35);
-        N = normalize(N + vec3(cos(ang), 0.0, sin(ang)) * ((ridge - 0.5) * 0.42));
+        vec4 texAlb = texture(uMaterialAlbedo, vec3(inUV * vec2(1.0, 1.5), 15.0));
+        vec4 texNorm = texture(uMaterialNormalORM, vec3(inUV * vec2(1.0, 1.5), 15.0));
+        albedo = mix(albedo, texAlb.rgb * 1.2, 0.65);
+        foliageAO = texNorm.w;
+        vec2 txy = texNorm.xy * 2.0 - 1.0;
+        N = normalize(N + vec3(txy.x, 0.0, txy.y) * 0.45);
     } else if (inObjType == 3u) {
         float ang = atan(inLocalPos.z, inLocalPos.x);
         float rib = cos(ang * 8.0) * 0.5 + 0.5;
@@ -160,12 +163,25 @@ void main() {
         albedo = mix(albedo, vec3(0.55, 0.52, 0.38), smoothstep(0.78, 0.92, speck) * 0.35);
         N = normalize(N + vec3(cos(ang), 0.0, sin(ang)) * ((rib - 0.5) * 0.45));
     } else {
+        float leafLayer = (inObjType == 0u) ? 10.0 : 0.0;
+        vec4 texAlb = texture(uMaterialAlbedo, vec3(inUV * 1.8, leafLayer));
+        vec4 texNorm = texture(uMaterialNormalORM, vec3(inUV * 1.8, leafLayer));
         float cluster = noise3D(inLocalPos * 3.8 + vec3(0.0, inLocalPos.y * 1.2, 0.0));
-        float fineLeaf = noise3D(inLocalPos * 10.5);
         float crownAO = smoothstep(-0.2, 1.0, N.y) * 0.45 + 0.55;
-        albedo *= mix(0.65, 1.32, cluster * 0.6 + fineLeaf * 0.4) * crownAO;
-        N = normalize(N + vec3(fineLeaf - 0.5, (cluster - 0.5) * 0.5, fineLeaf - 0.5) * 0.32);
+        albedo *= mix(0.70, 1.32, cluster * 0.5 + texAlb.a * 0.5) * crownAO;
+        foliageAO = mix(0.65, 1.0, texNorm.w);
+        vec2 txy = texNorm.xy * 2.0 - 1.0;
+        N = normalize(N + vec3(txy.x, (cluster - 0.5) * 0.35, txy.y) * 0.34);
     }
+
+    float sssMask = (isRock || isBark) ? 0.0 : 1.0;
+    vec3 directLight = (sunRadiance * ((NdotL * 0.85 + wrapLight) / PI + sss * sssMask / PI) + sunRadiance * spec) * shadow;
+
+    vec3 skyZenithLUT  = texture(uSkyViewLUT, dirToSkyViewUV(vec3(0.0, 0.85, 0.1))).rgb;
+    vec3 skyHorizonLUT = texture(uSkyViewLUT, dirToSkyViewUV(normalize(vec3(D.x, 0.06, D.z)))).rgb;
+    vec3 skyAmb = skyZenithLUT * 0.55 + ubo.skyColorZenith.rgb * ubo.skyColorZenith.a * 0.95 + vec3(0.015, 0.022, 0.038);
+    vec3 groundAmb = skyHorizonLUT * 0.28 + ubo.skyColorHorizon.rgb * 0.25 * ubo.skyColorZenith.a + vec3(0.010, 0.012, 0.018);
+    vec3 ambient = mix(groundAmb, skyAmb, N.y * 0.5 + 0.5) * iblStrength * foliageAO;
 
     vec3 litColor = albedo * (ambient + directLight);
 

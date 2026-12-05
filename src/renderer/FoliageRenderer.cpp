@@ -1,5 +1,6 @@
 #include "renderer/FoliageRenderer.hpp"
 #include "renderer/AtmosphereRenderer.hpp"
+#include "renderer/MaterialLibrary.hpp"
 #include "renderer/ShadowRenderer.hpp"
 #include "terrain/TerrainNoiseCPU.hpp"
 #include <cmath>
@@ -22,10 +23,11 @@ void FoliageRenderer::createModels(rhi::RHIDevice& device) {
     auto addTapered = [&](float rBot, float rTop, float minY, float maxY, float offX, float offZ, int sides, glm::vec3 col) {
         uint32_t base = static_cast<uint32_t>(vertices.size());
         for (int i = 0; i < sides; ++i) {
-            float a = static_cast<float>(i) / static_cast<float>(sides) * 2.0f * 3.14159f;
+            float u = static_cast<float>(i) / static_cast<float>(sides);
+            float a = u * 2.0f * 3.14159f;
             glm::vec3 n(std::cos(a), 0.1f, std::sin(a));
-            vertices.push_back({glm::vec3(std::cos(a) * rBot, minY, std::sin(a) * rBot), glm::normalize(n), col * 0.85f});
-            vertices.push_back({glm::vec3(offX + std::cos(a) * rTop, maxY, offZ + std::sin(a) * rTop), glm::normalize(n), col});
+            vertices.push_back({glm::vec3(std::cos(a) * rBot, minY, std::sin(a) * rBot), glm::normalize(n), col * 0.85f, glm::vec2(u * 2.0f, 0.0f)});
+            vertices.push_back({glm::vec3(offX + std::cos(a) * rTop, maxY, offZ + std::sin(a) * rTop), glm::normalize(n), col, glm::vec2(u * 2.0f, 2.0f)});
         }
         for (int i = 0; i < sides; ++i) {
             int next = (i + 1) % sides;
@@ -36,15 +38,16 @@ void FoliageRenderer::createModels(rhi::RHIDevice& device) {
 
     auto addCone = [&](float baseY, float topY, float radius, float offX, float offZ, int sides, glm::vec3 baseCol, glm::vec3 tipCol) {
         uint32_t tipIdx = static_cast<uint32_t>(vertices.size());
-        vertices.push_back({glm::vec3(offX, topY, offZ), glm::vec3(0.0f, 1.0f, 0.0f), tipCol});
+        vertices.push_back({glm::vec3(offX, topY, offZ), glm::vec3(0.0f, 1.0f, 0.0f), tipCol, glm::vec2(0.5f, 1.0f)});
         uint32_t base = static_cast<uint32_t>(vertices.size());
 
         for (int i = 0; i < sides; ++i) {
-            float a = static_cast<float>(i) / static_cast<float>(sides) * 2.0f * 3.14159f;
+            float u = static_cast<float>(i) / static_cast<float>(sides);
+            float a = u * 2.0f * 3.14159f;
             float x = offX + std::cos(a) * radius;
             float z = offZ + std::sin(a) * radius;
             glm::vec3 n = glm::normalize(glm::vec3(std::cos(a), 0.45f, std::sin(a)));
-            vertices.push_back({glm::vec3(x, baseY, z), n, baseCol});
+            vertices.push_back({glm::vec3(x, baseY, z), n, baseCol, glm::vec2(u * 2.0f, 0.0f)});
         }
         for (int i = 0; i < sides; ++i) {
             int next = (i + 1) % sides;
@@ -68,7 +71,7 @@ void FoliageRenderer::createModels(rhi::RHIDevice& device) {
                 glm::vec3 dir(std::sin(phi) * std::cos(theta), std::cos(phi), std::sin(phi) * std::sin(theta));
                 glm::vec3 pos(dir.x * rx * jag, dir.y * ry * jag + 0.15f * ry, dir.z * rz * jag);
                 float shade = 0.72f + 0.38f * std::max(0.0f, dir.y);
-                vertices.push_back({pos, glm::normalize(dir), col * shade});
+                vertices.push_back({pos, glm::normalize(dir), col * shade, glm::vec2(u * 2.0f, v * 2.0f)});
             }
         }
         for (int r = 0; r < rings; ++r) {
@@ -119,9 +122,9 @@ void FoliageRenderer::createModels(rhi::RHIDevice& device) {
         uint32_t pBase = static_cast<uint32_t>(vertices.size());
         glm::vec3 frondDark(0.05f, 0.19f, 0.05f);
         glm::vec3 frondBright(0.12f, 0.32f, 0.09f);
-        vertices.push_back({glm::vec3(0.75f, 6.4f, 0.30f), glm::vec3(0.0f, 1.0f, 0.0f), frondDark});
-        vertices.push_back({glm::vec3(0.75f + dx * 0.45f, lift, 0.30f + dz * 0.45f), glm::vec3(0.0f, 1.0f, 0.0f), frondBright});
-        vertices.push_back({glm::vec3(0.75f + dx, droop, 0.30f + dz), glm::vec3(0.0f, 0.7f, 0.0f), frondDark});
+        vertices.push_back({glm::vec3(0.75f, 6.4f, 0.30f), glm::vec3(0.0f, 1.0f, 0.0f), frondDark, glm::vec2(0.0f, 0.0f)});
+        vertices.push_back({glm::vec3(0.75f + dx * 0.45f, lift, 0.30f + dz * 0.45f), glm::vec3(0.0f, 1.0f, 0.0f), frondBright, glm::vec2(0.5f, 0.5f)});
+        vertices.push_back({glm::vec3(0.75f + dx, droop, 0.30f + dz), glm::vec3(0.0f, 0.7f, 0.0f), frondDark, glm::vec2(1.0f, 1.0f)});
         indices.push_back(pBase); indices.push_back(pBase + 1); indices.push_back(pBase + 2);
     }
     m_modelMeshes[2].indexCount = static_cast<uint32_t>(indices.size()) - m_modelMeshes[2].firstIndex;
@@ -156,10 +159,10 @@ void FoliageRenderer::createModels(rhi::RHIDevice& device) {
         float dz = std::sin(angle) * gWidth;
         uint32_t qBase = static_cast<uint32_t>(vertices.size());
         glm::vec3 n(std::sin(angle), 0.2f, -std::cos(angle));
-        vertices.push_back({glm::vec3(-dx, -0.4f, -dz), n, gColBottom});
-        vertices.push_back({glm::vec3( dx, -0.4f,  dz), n, gColBottom});
-        vertices.push_back({glm::vec3(-dx * 0.85f + 0.12f, gHeight, -dz * 0.85f), n, gColTop});
-        vertices.push_back({glm::vec3( dx * 0.85f + 0.12f, gHeight,  dz * 0.85f), n, gColTop});
+        vertices.push_back({glm::vec3(-dx, -0.4f, -dz), n, gColBottom, glm::vec2(0.0f, 0.0f)});
+        vertices.push_back({glm::vec3( dx, -0.4f,  dz), n, gColBottom, glm::vec2(1.0f, 0.0f)});
+        vertices.push_back({glm::vec3(-dx * 0.85f + 0.12f, gHeight, -dz * 0.85f), n, gColTop, glm::vec2(0.0f, 1.0f)});
+        vertices.push_back({glm::vec3( dx * 0.85f + 0.12f, gHeight,  dz * 0.85f), n, gColTop, glm::vec2(1.0f, 1.0f)});
         indices.push_back(qBase + 0); indices.push_back(qBase + 2); indices.push_back(qBase + 1);
         indices.push_back(qBase + 1); indices.push_back(qBase + 2); indices.push_back(qBase + 3);
     }
@@ -186,10 +189,11 @@ void FoliageRenderer::createModels(rhi::RHIDevice& device) {
         uint32_t cBase = static_cast<uint32_t>(vertices.size());
         const int sides = 5;
         for (int i = 0; i < sides; ++i) {
-            float a = static_cast<float>(i) / static_cast<float>(sides) * 2.0f * 3.14159f;
+            float u = static_cast<float>(i) / static_cast<float>(sides);
+            float a = u * 2.0f * 3.14159f;
             glm::vec3 n(std::cos(a), 0.1f, std::sin(a));
-            vertices.push_back({glm::vec3(bx + std::cos(a) * 0.13f, -0.6f, bz + std::sin(a) * 0.13f), glm::normalize(n), bambooStalk * 0.8f});
-            vertices.push_back({glm::vec3(tx + std::cos(a) * 0.08f, h, tz + std::sin(a) * 0.08f), glm::normalize(n), bambooStalk});
+            vertices.push_back({glm::vec3(bx + std::cos(a) * 0.13f, -0.6f, bz + std::sin(a) * 0.13f), glm::normalize(n), bambooStalk * 0.8f, glm::vec2(u, 0.0f)});
+            vertices.push_back({glm::vec3(tx + std::cos(a) * 0.08f, h, tz + std::sin(a) * 0.08f), glm::normalize(n), bambooStalk, glm::vec2(u, 4.0f)});
         }
         for (int i = 0; i < sides; ++i) {
             int next = (i + 1) % sides;
@@ -223,7 +227,8 @@ void FoliageRenderer::createPipeline(rhi::RHIDevice& device) {
         {1, 0, rhi::Format::RGB32F, static_cast<uint32_t>(offsetof(FoliageVertex, normal))},
         {2, 0, rhi::Format::RGB32F, static_cast<uint32_t>(offsetof(FoliageVertex, color))},
         {3, 1, rhi::Format::RGBA32F, static_cast<uint32_t>(offsetof(FoliageInstance, posScale))},
-        {4, 1, rhi::Format::RGBA32F, static_cast<uint32_t>(offsetof(FoliageInstance, params))}
+        {4, 1, rhi::Format::RGBA32F, static_cast<uint32_t>(offsetof(FoliageInstance, params))},
+        {5, 0, rhi::Format::RG32F, static_cast<uint32_t>(offsetof(FoliageVertex, uv))}
     };
     desc.cullMode = rhi::CullMode::None;
     desc.depthTestEnable = true;
@@ -235,7 +240,7 @@ void FoliageRenderer::createPipeline(rhi::RHIDevice& device) {
     desc.hasDepth = true;
     desc.usesUniformBuffer = true;
     desc.usesStorageBuffer = false;
-    desc.numSampledTextures = 2; // ShadowAtlas, SkyViewLUT
+    desc.numSampledTextures = 4; // ShadowAtlas, SkyViewLUT, MaterialAlbedo, MaterialNormalORM
 
     m_pipeline = device.createGraphicsPipeline(desc);
 }
@@ -515,6 +520,10 @@ void FoliageRenderer::recordRenderCommands(const FrameContext& frame) {
     }
     if (frame.atmosphere) {
         cmd.bindTexture(1, frame.atmosphere->getSkyViewLUT(), frame.atmosphere->getLinearSampler());
+    }
+    if (frame.materials) {
+        cmd.bindTexture(2, frame.materials->getAlbedoHeightArray(), frame.materials->getMaterialSampler());
+        cmd.bindTexture(3, frame.materials->getNormalORMArray(), frame.materials->getMaterialSampler());
     }
     cmd.bindIndexBuffer(*m_indexBuffer);
     cmd.bindVertexBuffer(0, *m_vertexBuffer);
