@@ -1,0 +1,68 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uPrevLDR;
+layout(set = 0, binding = 1) uniform sampler2D uCurrLDR;
+layout(set = 0, binding = 2) uniform sampler2D uPrevDepth;
+layout(set = 0, binding = 3) uniform sampler2D uCurrDepth;
+layout(set = 0, binding = 4) uniform sampler2D uOpticalFlow;
+layout(set = 0, binding = 5) uniform sampler2D uReactiveMask;
+layout(set = 0, binding = 6, rgba16f) uniform writeonly image2D outInterpolated;
+
+layout(push_constant) uniform InterpPC {
+    vec4 params; // x: sceneCut, y: debugMode (0=normal, 1=motion, 2=reactive, 3=flow, 4=disocc), z: alphaT
+} pc;
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(outInterpolated);
+    if (gid.x >= size.x || gid.y >= size.y) return;
+
+    vec2 uv = (vec2(gid) + 0.5) / vec2(size);
+    vec4 currCol = textureLod(uCurrLDR, uv, 0.0);
+
+    vec2 flow = textureLod(uOpticalFlow, uv, 0.0).rg;
+    float reactive = textureLod(uReactiveMask, uv, 0.0).r;
+
+    if (pc.params.x > 0.5) {
+        imageStore(outInterpolated, gid, currCol);
+        return;
+    }
+
+    float t = clamp(pc.params.z, 0.0, 1.0);
+    vec2 prevUV = clamp(uv - flow * t, vec2(0.001), vec2(0.999));
+    vec2 currUV = clamp(uv + flow * (1.0 - t), vec2(0.001), vec2(0.999));
+
+    vec3 prevWarp = textureLod(uPrevLDR, prevUV, 0.0).rgb;
+    vec3 currWarp = textureLod(uCurrLDR, currUV, 0.0).rgb;
+
+    float prevD = textureLod(uPrevDepth, prevUV, 0.0).r;
+    float currD = textureLod(uCurrDepth, currUV, 0.0).r;
+
+    float colorDiff = length(prevWarp - currWarp);
+    float depthDiff = abs(prevD - currD) / max(1.0 - min(prevD, currD), 0.002);
+    float disocc = clamp(smoothstep(0.18, 0.55, colorDiff) + smoothstep(0.08, 0.28, depthDiff), 0.0, 1.0);
+
+    int dbg = int(pc.params.y + 0.5);
+    if (dbg == 1 || dbg == 3) {
+        vec2 vis = abs(flow) * 28.0;
+        imageStore(outInterpolated, gid, vec4(vis.x, vis.y, 0.15, 1.0));
+        return;
+    } else if (dbg == 2) {
+        imageStore(outInterpolated, gid, vec4(reactive, reactive * 0.5, 0.0, 1.0));
+        return;
+    } else if (dbg == 4) {
+        imageStore(outInterpolated, gid, vec4(disocc, 1.0 - disocc, 0.0, 1.0));
+        return;
+    }
+
+    // Disocclusion & reactive handling: blend toward cleaner current frame where occluded/reactive
+    float midBlend = mix(0.5, 0.88, max(disocc, reactive * 0.75));
+    vec3 outRgb = mix(prevWarp, currWarp, midBlend);
+    if (disocc > 0.75) {
+        outRgb = mix(outRgb, currCol.rgb, 0.65);
+    }
+
+    imageStore(outInterpolated, gid, vec4(max(outRgb, vec3(0.0)), 1.0));
+}

@@ -1,6 +1,6 @@
 # StrataEngine
 
-Real-time procedural terrain rendering engine built with C++17, an RHI supporting **native Apple Metal** and **Vulkan** (via `glslc` + `spirv-cross`), linear HDR PBR lighting, physical atmosphere LUTs, 4-cascade CSM shadows, volumetric clouds & god-rays, spectral clipmap water with screen-space reflections, dynamic weather, and toroidal zero-stall chunk streaming.
+Real-time procedural terrain rendering engine built with C++17, an RHI supporting **native Apple Metal** and **Vulkan** (via `glslc` + `spirv-cross`), **Hardware Ray Tracing**, **TAA & 2x Optical-Flow Frame Generation**, **16-layer Toksvig-mipped PBR textures with POM**, **Native C-ABI Plugins & JSON Content Packs**, physical atmosphere LUTs, 4-cascade CSM shadows, volumetric clouds & god-rays, spectral clipmap water with hybrid RT/SSR reflections, dynamic weather, and toroidal zero-stall chunk streaming.
 
 <video
   src="https://github.com/user-attachments/assets/5cdfa1aa-619e-4c56-b038-13edf11fd92b"
@@ -12,9 +12,17 @@ Real-time procedural terrain rendering engine built with C++17, an RHI supportin
 ## Features
 
 - **Dual-Backend RHI (`Metal` & `Vulkan`)**:
-  - Unified command list, buffer, texture, sampler, and pipeline interface.
-  - Native **Apple Metal** backend with runtime MSL 3.0 compilation and SPIRV-Cross reflection binding maps.
-  - **Vulkan** backend with dynamic descriptor pools and `vkCmd` multi-pass rendering.
+  - Unified command list, buffer, texture, sampler, indirect draw/dispatch, MRT, acceleration structure, and GPU pass profiler interface.
+  - Native **Apple Metal** backend with runtime MSL 3.0 compilation, typed SPIRV-Cross reflection binding maps, and `CAMetalLayer` triple-buffered dual-present pacing.
+  - **Vulkan** backend with dynamic descriptor pools, `VK_KHR_ray_query` support (when hardware-capable), and `vkCmd` multi-pass rendering.
+- **Hardware Ray Tracing (`--enable-rt`)**:
+  - Metal `MTLAccelerationStructure` and Vulkan `VK_KHR_ray_query` inline ray tracing over terrain and foliage BLAS/TLAS instances.
+  - Temporally denoised (`rt_denoise.comp`) soft sun shadows (`rt_shadows.comp`), hybrid RT water reflections (`rt_water_refl.comp`) with SSR fallback, and 1-bounce terrain diffuse GI (`rt_gi.comp`).
+  - Automatic graceful fallback to CSM + GTAO + SSR on GPUs without hardware ray tracing.
+- **Temporal Core & 2x Optical-Flow Frame Generation (`--enable-fg`)**:
+  - 3-target MRT (`RGBA16F` HDR + `RG16F` screen-space motion vectors + `R8_UNORM` reactive mask) with 16-sample Halton(2,3) camera jitter and YCoCg variance-clamped Catmull-Rom TAA (`taa.comp`).
+  - Decoupled scene tone mapping (`m_sceneLDR`) + hierarchical luma-pyramid optical flow (`fg_luma_pyramid.comp`, `fg_optical_flow.comp`) and disocclusion-aware midpoint synthesis (`fg_interpolate.comp`).
+  - Real 2x swapchain pacing (`beginAuxiliaryPresent` / `endAuxiliaryPresent`) presenting interpolated + true frames with crisp, unwarped ImGui overlays and optional MetalFX capability detection.
 - **Zero-Stall Compute Terrain & CDLOD Streaming**:
   - In-frame GPU compute chunk generation (`terrain.comp`) with toroidal chunk ring allocation, distance-sorted streaming budgets, frustum culling, and continuous CDLOD vertex morphing (`LOD 0..3`).
 - **9 Procedural Biomes (`1`–`9`)**:
@@ -31,8 +39,11 @@ Real-time procedural terrain rendering engine built with C++17, an RHI supportin
   - Hillaire 2020 transmittance, multi-scattering, and sky-view atmosphere LUTs (`24h` smooth day/night transition, stars, sun/moon).
   - 3D Perlin-Worley volumetric cloud raymarching, dynamic weather presets (Clear, Partly Cloudy, Overcast, Rain, Thunderstorm, Snow, Foggy), lightning flashes, and instanced rain/snow particles.
   - `4096×4096` 4-cascade texel-snapped CSM shadow atlas, half-resolution GTAO + bilateral blur, and quarter-resolution volumetric god-rays.
-  - 8-layer `1024×1024` GPU-baked PBR material arrays with stochastic non-repeating UV tiling, triplanar steep cliffs, surface wetness, rain puddles, and dynamic snow accumulation.
+  - 16-layer `1024×1024` Toksvig-mipped PBR material arrays (`material_bake.comp`, `material_mipgen.comp`), hex-lattice stochastic UV tiling, height-lerp blending, distance-faded Parallax Occlusion Mapping (POM), and disk texture loading (`TGA`/`PPM`/`PGM`/`R16`/`DDS` + macOS ImageIO `PNG`/`JPG`).
   - 5-level Call-of-Duty Karis HDR bloom, AgX / ACES / Reinhard tone mapping, and Contrast-Adaptive Sharpening (CAS).
+- **Plugin & Content-Pack SDK (`--plugin-dir`)**:
+  - Cross-platform C-ABI native plugin loader (`include/plugin/StrataPluginAPI.h`, `.dylib`/`.so`/`.dll`) supporting render-graph callbacks, ImGui panels, and custom upscaler/frame-gen vtables (includes `strata_sample_plugin`).
+  - JSON content pack discovery & hot-reloading (`plugins/example_alpine_pack/pack.json`) for biome presets and custom PBR texture sets.
 - **Physical Clipmap Water**:
   - `192×192` concentric radial clipmap mesh driven by compute JONSWAP wave spectra (`water_spectrum.comp`) and interactive ripple ping-pong (`water_ripples.comp`).
   - Depth-buffer Beer-Lambert refraction, seabed caustics, screen-space raymarched reflections (SSR), Fresnel specular glint, shoreline foam, and underwater distortion/absorption.
@@ -45,10 +56,13 @@ Real-time procedural terrain rendering engine built with C++17, an RHI supportin
 
 ### CLI Options
 ```bash
-./build/strata                      # Interactive launch (Metal default on macOS, Vulkan elsewhere)
-./build/strata --backend metal      # Force Apple Metal backend
-./build/strata --backend vulkan     # Force Vulkan backend
-./build/strata --smoke-test         # Render 5 frames cleanly and print GPU/CPU timings
+./build/strata                                    # Interactive launch (Metal default on macOS, Vulkan elsewhere)
+./build/strata --backend metal                    # Force Apple Metal backend
+./build/strata --backend vulkan                   # Force Vulkan backend
+./build/strata --enable-rt                        # Enable Hardware Ray Tracing (with software fallback)
+./build/strata --enable-fg                        # Enable 2x Optical-Flow Frame Generation
+./build/strata --plugin-dir <path>                # Scan an additional directory for native plugins & content packs
+./build/strata --smoke-test                       # Render 5 frames cleanly and print GPU/CPU/pass timings
 ```
 
 ### Keyboard & Mouse
@@ -77,16 +91,22 @@ StrataEngine/
 ├── CMakeLists.txt
 ├── scripts/
 │   └── gen_metal_map.py
+├── plugins/
+│   ├── sample_plugin/
+│   └── example_alpine_pack/
 ├── include/
 │   ├── app/Application.hpp
 │   ├── camera/Camera.hpp
 │   ├── core/
+│   ├── plugin/
 │   ├── renderer/
 │   ├── rhi/
 │   └── terrain/
 ├── shaders/
 │   ├── atmo_*.comp, cloud_noise_bake.comp, bloom_*.comp
-│   ├── gtao*.comp, material_bake.comp, volumetric_rays.comp
+│   ├── gtao*.comp, material_*.comp, volumetric_rays.comp
+│   ├── rt_*.comp, terrain_rt_verts.comp
+│   ├── taa.comp, fg_*.comp, present_blit.{vert,frag}
 │   ├── terrain.{comp,vert,frag}, shadow_terrain.vert
 │   ├── foliage.{vert,frag}, shadow_foliage.vert
 │   ├── sky.{vert,frag}, precipitation.{vert,frag}, postprocess.{vert,frag}
@@ -95,6 +115,7 @@ StrataEngine/
     ├── app/
     ├── camera/
     ├── core/
+    ├── plugin/
     ├── main.cpp
     ├── renderer/
     ├── rhi/{RHIFactory.cpp, metal/, vulkan/}

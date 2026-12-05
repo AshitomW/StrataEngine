@@ -12,6 +12,7 @@ int main(int argc, char** argv) {
 #endif
         bool smokeTest = false;
         bool enableRT = false;
+        bool enableFG = false;
         std::string extraPluginDir;
 
         for (int i = 1; i < argc; ++i) {
@@ -30,6 +31,8 @@ int main(int argc, char** argv) {
                 smokeTest = true;
             } else if (arg == "--enable-rt") {
                 enableRT = true;
+            } else if (arg == "--enable-fg") {
+                enableFG = true;
             } else if (arg == "--plugin-dir" && i + 1 < argc) {
                 extraPluginDir = argv[++i];
             }
@@ -52,6 +55,11 @@ int main(int argc, char** argv) {
             } else {
                 std::cout << "[CLI] Hardware Ray Tracing requested but unsupported on this device; using software fallback" << std::endl;
             }
+        }
+
+        if (enableFG) {
+            app.getConfig().frameGenEnabled = true;
+            std::cout << "[CLI] 2x Frame Generation enabled" << std::endl;
         }
 
         if (smokeTest) {

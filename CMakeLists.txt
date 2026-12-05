@@ -10,9 +10,11 @@ endif()
 option(ENABLE_VULKAN "Enable Vulkan RHI backend" ON)
 if(APPLE)
     option(ENABLE_METAL "Enable native Apple Metal RHI backend" ON)
+    option(ENABLE_METALFX "Enable Apple MetalFX hook on macOS" ON)
     enable_language(OBJCXX)
 else()
     option(ENABLE_METAL "Enable native Apple Metal RHI backend" OFF)
+    option(ENABLE_METALFX "Enable Apple MetalFX hook on macOS" OFF)
 endif()
 
 find_package(glfw3 REQUIRED)
@@ -52,30 +54,36 @@ set(SHADERS
     bloom_downsample.comp
     bloom_upsample.comp
     cloud_noise_bake.comp
+    fg_interpolate.comp
+    fg_luma_pyramid.comp
+    fg_optical_flow.comp
+    foliage.frag
+    foliage.vert
     gtao.comp
     gtao_blur.comp
     material_bake.comp
     material_mipgen.comp
-    postprocess.vert
     postprocess.frag
-    precipitation.vert
+    postprocess.vert
     precipitation.frag
+    precipitation.vert
+    present_blit.frag
+    present_blit.vert
     rt_denoise.comp
-    shadow_terrain.vert
     shadow_foliage.vert
+    shadow_terrain.vert
+    sky.frag
+    sky.vert
+    taa.comp
     terrain.comp
     terrain_rt_verts.comp
-    terrain.vert
     terrain.frag
+    terrain.vert
     volumetric_rays.comp
-    foliage.vert
-    foliage.frag
-    sky.vert
-    sky.frag
-    water_spectrum.comp
-    water_ripples.comp
-    water.vert
     water.frag
+    water.vert
+    water_ripples.comp
+    water_spectrum.comp
 )
 
 set(SHADER_OUTPUTS "")
@@ -179,6 +187,7 @@ set(ENGINE_SOURCES
     src/plugin/PluginManager.cpp
     src/renderer/AtmosphereRenderer.cpp
     src/renderer/FoliageRenderer.cpp
+    src/renderer/FrameGenSystem.cpp
     src/renderer/GTAORenderer.cpp
     src/renderer/MaterialLibrary.cpp
     src/renderer/TextureLoader.cpp
@@ -212,6 +221,13 @@ if(ENABLE_METAL)
         src/rhi/metal/MetalDevice.mm
     )
     set_source_files_properties(src/rhi/metal/MetalDevice.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+    if(ENABLE_METALFX)
+        find_library(METALFX_FRAMEWORK MetalFX)
+        if(METALFX_FRAMEWORK)
+            list(APPEND ENGINE_SOURCES src/rhi/metal/MetalFXPlugin.mm)
+            set_source_files_properties(src/rhi/metal/MetalFXPlugin.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+        endif()
+    endif()
 endif()
 
 add_executable(strata ${ENGINE_SOURCES})
@@ -238,6 +254,10 @@ if(ENABLE_METAL)
         "-framework ImageIO"
         "-framework CoreGraphics"
     )
+    if(ENABLE_METALFX AND METALFX_FRAMEWORK)
+        target_compile_definitions(strata PRIVATE TERRAIN_ENABLE_METALFX=1)
+        target_link_libraries(strata PRIVATE "-framework MetalFX")
+    endif()
 endif()
 
 target_link_libraries(strata PRIVATE

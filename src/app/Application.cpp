@@ -275,6 +275,7 @@ int Application::runSmokeTest(int numFrames) {
     using clock = std::chrono::high_resolution_clock;
     double totalCpuMs = 0.0;
     int rendered = 0;
+    m_renderer->setSmokeTestMode(true);
 
     for (int i = 0; i < numFrames + 3 && rendered < numFrames; ++i) {
         glfwPollEvents();
@@ -308,6 +309,7 @@ int Application::runSmokeTest(int numFrames) {
     std::cout << "[SmokeTest] Backend=" << m_device->getBackendName()
               << " | GPU=\"" << m_device->getDeviceName() << "\""
               << " | HardwareRT=" << (m_device->supportsHardwareRayTracing() ? "YES" : "NO")
+              << " | FG=" << (m_config.frameGenEnabled ? "ON" : "OFF")
               << " | Resolution=" << m_device->getSwapchainWidth() << "x" << m_device->getSwapchainHeight()
               << " | Chunks=" << m_chunkManager->getChunkCount()
               << " | Frames=" << rendered

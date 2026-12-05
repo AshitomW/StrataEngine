@@ -216,6 +216,12 @@ struct TerrainConfig {
     bool sharpenEnabled = true;
     int chunkBudgetPerFrame = 16;
 
+    bool taaEnabled = true;
+    float taaSharpness = 0.25f;
+    bool frameGenEnabled = false;
+    int frameGenMode = 0; // 0: Native Optical Flow, 1: MetalFX (if supported)
+    int temporalDebugMode = 0; // 0: Off, 1: MotionVectors, 2: ReactiveMask, 3: OpticalFlow, 4: Disocclusion
+
     void toggleWater() {
         showWater = !showWater;
     }
@@ -259,6 +265,10 @@ struct GlobalUBO {
     glm::vec4 weatherParams2;
     glm::vec4 tracingParams; // x: ssrEnabled, y: godRaysIntensity, z: cdlodMorph, w: sharpenEnabled
     glm::vec4 materialParams; // x: pomScale (0 if disabled), y: heightLerpDepth, z: hexTiling, w: mipBias/normalScale
+    glm::mat4 prevViewProj;
+    glm::mat4 unjitteredViewProj;
+    glm::mat4 prevUnjitteredViewProj;
+    glm::vec4 jitterParams;   // x: currX, y: currY, z: prevX, w: prevY
 };
 
 struct ShadowPushConstants {

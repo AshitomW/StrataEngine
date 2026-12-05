@@ -225,6 +225,8 @@ public:
 
     RHICommandList* beginFrame(GLFWwindow* window, uint32_t& outFrameIndex) override;
     void endFrame(GLFWwindow* window) override;
+    RHICommandList* beginAuxiliaryPresent(GLFWwindow* window) override;
+    void endAuxiliaryPresent(GLFWwindow* window, double afterMinDurationSec = 0.0) override;
 
     void executeImmediateCompute(const std::function<void(RHICommandList&)>& fn) override;
 
@@ -278,6 +280,7 @@ private:
 
     std::array<vkh::DescriptorPoolHandle, MAX_FRAMES_IN_FLIGHT> m_dynamicPools;
     vkh::DescriptorPoolHandle m_immediateDynamicPool;
+    vkh::DescriptorPoolHandle m_auxDynamicPool;
     std::unordered_map<uint64_t, vkh::DescriptorSetLayoutHandle> m_dynamicLayoutCache;
 
     std::unordered_map<uint64_t, vkh::RenderPassHandle> m_renderPassCache;
@@ -294,6 +297,12 @@ private:
     std::array<vkh::SemaphoreHandle, MAX_FRAMES_IN_FLIGHT> m_imageAvailableSemaphores;
     std::array<vkh::SemaphoreHandle, MAX_FRAMES_IN_FLIGHT> m_renderFinishedSemaphores;
     std::array<vkh::FenceHandle, MAX_FRAMES_IN_FLIGHT> m_inFlightFences;
+
+    VkCommandBuffer m_auxCommandBuffer = VK_NULL_HANDLE;
+    vkh::SemaphoreHandle m_auxImageAvailableSem;
+    vkh::SemaphoreHandle m_auxRenderFinishedSem;
+    vkh::FenceHandle m_auxInFlightFence;
+    std::unique_ptr<VulkanRHICommandList> m_auxCmdList;
 
     std::unique_ptr<VulkanRHICommandList> m_activeCmdList;
     uint32_t m_currentFrame = 0;

@@ -8,6 +8,8 @@ layout(location = 4) in vec2 inUV;
 layout(location = 5) flat in uint inLOD;
 
 layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec2 outMotion;
+layout(location = 2) out float outReactive;
 
 layout(set = 0, binding = 0) uniform GlobalUBO {
     mat4 viewProj;
@@ -31,6 +33,10 @@ layout(set = 0, binding = 0) uniform GlobalUBO {
     vec4 weatherParams2;
     vec4 tracingParams;
     vec4 materialParams;
+    mat4 prevViewProj;
+    mat4 unjitteredViewProj;
+    mat4 prevUnjitteredViewProj;
+    vec4 jitterParams;
 } ubo;
 
 layout(set = 2, binding = 0) uniform sampler2D uShadowAtlas;
@@ -299,6 +305,13 @@ float sampleTerrainShadow(vec3 worldPos, vec3 N, vec3 L, float viewDepth) {
 }
 
 void main() {
+    vec4 currClipT = ubo.unjitteredViewProj * vec4(inWorldPos, 1.0);
+    vec4 prevClipT = ubo.prevUnjitteredViewProj * vec4(inWorldPos, 1.0);
+    vec2 currUVT = (currClipT.xy / max(currClipT.w, 1e-5)) * 0.5 + 0.5;
+    vec2 prevUVT = (prevClipT.xy / max(prevClipT.w, 1e-5)) * 0.5 + 0.5;
+    outMotion = currUVT - prevUVT;
+    outReactive = 0.0;
+
     vec3 N = normalize(inNormal);
     vec3 L = normalize(ubo.sunDir.xyz);
     vec3 D = normalize(inWorldPos - ubo.cameraPos.xyz);

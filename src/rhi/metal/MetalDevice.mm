@@ -872,6 +872,11 @@ struct MetalDevice::Impl {
     std::unique_ptr<MetalRHICommandList> activeCmdList;
 
     dispatch_semaphore_t inFlightSemaphore = nullptr;
+    dispatch_semaphore_t auxSemaphore = nullptr;
+    id<CAMetalDrawable> auxDrawable = nil;
+    MTLRenderPassDescriptor* auxRenderPassDesc = nil;
+    id<MTLCommandBuffer> auxCommandBuffer = nil;
+    std::unique_ptr<MetalRHICommandList> auxCmdList;
     std::unordered_map<std::string, id<MTLLibrary>> libraryCache;
 
     std::atomic<double> lastGpuFrameTimeMs{0.0};
@@ -922,6 +927,7 @@ MetalDevice::MetalDevice(GLFWwindow* window)
     }
     m_impl->commandQueue = [m_impl->device newCommandQueue];
     m_impl->inFlightSemaphore = dispatch_semaphore_create(MAX_FRAMES_IN_FLIGHT);
+    m_impl->auxSemaphore = dispatch_semaphore_create(MAX_FRAMES_IN_FLIGHT);
 
     NSWindow* nsWindow = glfwGetCocoaWindow(window);
     NSView* contentView = [nsWindow contentView];
@@ -932,6 +938,7 @@ MetalDevice::MetalDevice(GLFWwindow* window)
     m_impl->layer.pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
     m_impl->layer.framebufferOnly = YES;
     m_impl->layer.displaySyncEnabled = YES;
+    m_impl->layer.maximumDrawableCount = 3;
 
     int fbW = 0, fbH = 0;
     glfwGetFramebufferSize(window, &fbW, &fbH);
@@ -983,6 +990,14 @@ void MetalDevice::waitIdle() {
         }
         for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
             dispatch_semaphore_signal(m_impl->inFlightSemaphore);
+        }
+    }
+    if (m_impl->auxSemaphore) {
+        for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
+            dispatch_semaphore_wait(m_impl->auxSemaphore, DISPATCH_TIME_FOREVER);
+        }
+        for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
+            dispatch_semaphore_signal(m_impl->auxSemaphore);
         }
     }
     id<MTLCommandBuffer> syncCmd = [m_impl->commandQueue commandBuffer];
@@ -1383,6 +1398,61 @@ void MetalDevice::endFrame(GLFWwindow* window) {
     m_impl->currentDrawable = nil;
     m_impl->currentCommandBuffer = nil;
     m_impl->currentRenderPassDesc = nil;
+}
+
+RHICommandList* MetalDevice::beginAuxiliaryPresent(GLFWwindow* window) {
+    (void)window;
+    if (!m_impl || !m_impl->layer) return nullptr;
+
+    dispatch_semaphore_wait(m_impl->auxSemaphore, DISPATCH_TIME_FOREVER);
+
+    @autoreleasepool {
+        m_impl->auxDrawable = [m_impl->layer nextDrawable];
+    }
+    if (!m_impl->auxDrawable) {
+        dispatch_semaphore_signal(m_impl->auxSemaphore);
+        return nullptr;
+    }
+
+    m_impl->auxCommandBuffer = [m_impl->commandQueue commandBuffer];
+    MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+    rpd.colorAttachments[0].texture = m_impl->auxDrawable.texture;
+    rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+    rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+    rpd.depthAttachment.texture = m_impl->depthTexture;
+    rpd.depthAttachment.loadAction = MTLLoadActionClear;
+    rpd.depthAttachment.storeAction = MTLStoreActionDontCare;
+    m_impl->auxRenderPassDesc = rpd;
+
+    m_impl->auxCmdList = std::make_unique<MetalRHICommandList>(m_impl->auxCommandBuffer, rpd, nullptr);
+    return m_impl->auxCmdList.get();
+}
+
+void MetalDevice::endAuxiliaryPresent(GLFWwindow* window, double afterMinDurationSec) {
+    (void)window;
+    if (m_impl->auxCmdList) {
+        m_impl->auxCmdList->endActiveEncoders();
+        m_impl->auxCmdList.reset();
+    }
+
+    id<MTLCommandBuffer> cmdBuf = m_impl->auxCommandBuffer;
+    id<CAMetalDrawable> drawable = m_impl->auxDrawable;
+    dispatch_semaphore_t sem = m_impl->auxSemaphore;
+
+    [cmdBuf addCompletedHandler:^(id<MTLCommandBuffer>) {
+        dispatch_semaphore_signal(sem);
+    }];
+
+    if (afterMinDurationSec > 0.001) {
+        [cmdBuf presentDrawable:drawable afterMinimumDuration:afterMinDurationSec];
+    } else {
+        [cmdBuf presentDrawable:drawable];
+    }
+    [cmdBuf commit];
+
+    m_impl->auxDrawable = nil;
+    m_impl->auxCommandBuffer = nil;
+    m_impl->auxRenderPassDesc = nil;
 }
 
 void MetalDevice::executeImmediateCompute(const std::function<void(RHICommandList&)>& fn) {

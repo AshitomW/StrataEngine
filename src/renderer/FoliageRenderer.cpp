@@ -245,6 +245,8 @@ void FoliageRenderer::createPipeline(rhi::RHIDevice& device) {
     desc.depthCompareOp = rhi::CompareOp::LessOrEqual;
     desc.blendEnable = false;
     desc.colorFormat = rhi::Format::RGBA16F;
+    desc.colorAttachmentCount = 3;
+    desc.colorFormats = {rhi::Format::RGBA16F, rhi::Format::RG16F, rhi::Format::R8_UNORM};
     desc.depthFormat = rhi::Format::D32F;
     desc.hasDepth = true;
     desc.usesUniformBuffer = true;

@@ -43,6 +43,8 @@ public:
 
     RHICommandList* beginFrame(GLFWwindow* window, uint32_t& outFrameIndex) override;
     void endFrame(GLFWwindow* window) override;
+    RHICommandList* beginAuxiliaryPresent(GLFWwindow* window) override;
+    void endAuxiliaryPresent(GLFWwindow* window, double afterMinDurationSec = 0.0) override;
 
     void executeImmediateCompute(const std::function<void(RHICommandList&)>& fn) override;
 

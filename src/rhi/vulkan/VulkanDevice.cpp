@@ -1088,6 +1088,7 @@ void VulkanDevice::createDescriptorResources() {
         m_dynamicPools[i] = createDynamicPool();
     }
     m_immediateDynamicPool = createDynamicPool();
+    m_auxDynamicPool = createDynamicPool();
 }
 
 VkDescriptorSetLayout VulkanDevice::getOrCreateGraphicsTexSetLayout(uint32_t numTextures) {
@@ -1330,6 +1331,9 @@ void VulkanDevice::createCommandBuffers() {
     allocInfo.commandBufferCount = MAX_FRAMES_IN_FLIGHT;
 
     VK_CHECK(vkAllocateCommandBuffers(m_context.getDevice(), &allocInfo, m_commandBuffers.data()), "Failed to allocate command buffers");
+
+    allocInfo.commandBufferCount = 1;
+    VK_CHECK(vkAllocateCommandBuffers(m_context.getDevice(), &allocInfo, &m_auxCommandBuffer), "Failed to allocate auxiliary command buffer");
 }
 
 void VulkanDevice::createSyncObjects() {
@@ -1353,6 +1357,15 @@ void VulkanDevice::createSyncObjects() {
         VK_CHECK(vkCreateFence(device, &fenceInfo, nullptr, &fence), "Failed to create fence");
         m_inFlightFences[i] = vkh::FenceHandle(fence, [device](VkFence f) { vkDestroyFence(device, f, nullptr); });
     }
+
+    VkSemaphore sem = VK_NULL_HANDLE;
+    VK_CHECK(vkCreateSemaphore(device, &semInfo, nullptr, &sem), "Failed to create aux semaphore");
+    m_auxImageAvailableSem = vkh::SemaphoreHandle(sem, [device](VkSemaphore s) { vkDestroySemaphore(device, s, nullptr); });
+    VK_CHECK(vkCreateSemaphore(device, &semInfo, nullptr, &sem), "Failed to create aux semaphore");
+    m_auxRenderFinishedSem = vkh::SemaphoreHandle(sem, [device](VkSemaphore s) { vkDestroySemaphore(device, s, nullptr); });
+    VkFence auxFence = VK_NULL_HANDLE;
+    VK_CHECK(vkCreateFence(device, &fenceInfo, nullptr, &auxFence), "Failed to create aux fence");
+    m_auxInFlightFence = vkh::FenceHandle(auxFence, [device](VkFence f) { vkDestroyFence(device, f, nullptr); });
 }
 
 void VulkanDevice::createTimestampQueryPool() {
@@ -1852,6 +1865,75 @@ void VulkanDevice::endFrame(GLFWwindow* window) {
 
     m_activeCmdList.reset();
     m_currentFrame = (m_currentFrame + 1) % MAX_FRAMES_IN_FLIGHT;
+}
+
+RHICommandList* VulkanDevice::beginAuxiliaryPresent(GLFWwindow* window) {
+    VkDevice device = m_context.getDevice();
+    VkFence fence = m_auxInFlightFence.get();
+    vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX);
+    vkResetDescriptorPool(device, m_auxDynamicPool.get(), 0);
+
+    VkResult result = vkAcquireNextImageKHR(
+        device,
+        m_swapchain->getSwapchain(),
+        UINT64_MAX,
+        m_auxImageAvailableSem.get(),
+        VK_NULL_HANDLE,
+        &m_currentImageIndex
+    );
+    if (result == VK_ERROR_OUT_OF_DATE_KHR || m_framebufferResized) {
+        m_framebufferResized = false;
+        m_swapchain->recreate(m_context, window);
+        return nullptr;
+    } else if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) {
+        return nullptr;
+    }
+
+    vkResetFences(device, 1, &fence);
+    vkResetCommandBuffer(m_auxCommandBuffer, 0);
+
+    VkCommandBufferBeginInfo beginInfo{};
+    beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    VK_CHECK(vkBeginCommandBuffer(m_auxCommandBuffer, &beginInfo), "Failed to begin aux command buffer");
+
+    m_auxCmdList = std::make_unique<VulkanRHICommandList>(*this, m_auxCommandBuffer, m_auxDynamicPool.get());
+    return m_auxCmdList.get();
+}
+
+void VulkanDevice::endAuxiliaryPresent(GLFWwindow* window, double afterMinDurationSec) {
+    (void)afterMinDurationSec;
+    VK_CHECK(vkEndCommandBuffer(m_auxCommandBuffer), "Failed to end aux command buffer");
+
+    VkSubmitInfo submitInfo{};
+    submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    VkSemaphore waitSemaphores[] = {m_auxImageAvailableSem.get()};
+    VkPipelineStageFlags waitStages[] = {VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
+    submitInfo.waitSemaphoreCount = 1;
+    submitInfo.pWaitSemaphores = waitSemaphores;
+    submitInfo.pWaitDstStageMask = waitStages;
+    submitInfo.commandBufferCount = 1;
+    submitInfo.pCommandBuffers = &m_auxCommandBuffer;
+    VkSemaphore signalSemaphores[] = {m_auxRenderFinishedSem.get()};
+    submitInfo.signalSemaphoreCount = 1;
+    submitInfo.pSignalSemaphores = signalSemaphores;
+
+    VK_CHECK(vkQueueSubmit(m_context.getGraphicsQueue(), 1, &submitInfo, m_auxInFlightFence.get()), "Failed to submit aux present");
+
+    VkPresentInfoKHR presentInfo{};
+    presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+    presentInfo.waitSemaphoreCount = 1;
+    presentInfo.pWaitSemaphores = signalSemaphores;
+    VkSwapchainKHR swapchains[] = {m_swapchain->getSwapchain()};
+    presentInfo.swapchainCount = 1;
+    presentInfo.pSwapchains = swapchains;
+    presentInfo.pImageIndices = &m_currentImageIndex;
+
+    VkResult result = vkQueuePresentKHR(m_context.getPresentQueue(), &presentInfo);
+    if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR || m_framebufferResized) {
+        m_framebufferResized = false;
+        m_swapchain->recreate(m_context, window);
+    }
+    m_auxCmdList.reset();
 }
 
 void VulkanDevice::executeImmediateCompute(const std::function<void(RHICommandList&)>& fn) {

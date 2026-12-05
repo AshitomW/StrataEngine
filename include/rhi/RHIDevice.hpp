@@ -150,6 +150,10 @@ public:
 
     virtual RHICommandList* beginFrame(GLFWwindow* window, uint32_t& outFrameIndex) = 0;
     virtual void endFrame(GLFWwindow* window) = 0;
+    virtual RHICommandList* beginAuxiliaryPresent(GLFWwindow* window) { (void)window; return nullptr; }
+    virtual void endAuxiliaryPresent(GLFWwindow* window, double afterMinDurationSec = 0.0) {
+        (void)window; (void)afterMinDurationSec;
+    }
 
     virtual void executeImmediateCompute(const std::function<void(RHICommandList&)>& fn) = 0;
 

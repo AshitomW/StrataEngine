@@ -30,6 +30,11 @@ layout(set = 0, binding = 0) uniform GlobalUBO {
     vec4 weatherParams;
     vec4 weatherParams2;
     vec4 tracingParams;
+    vec4 materialParams;
+    mat4 prevViewProj;
+    mat4 unjitteredViewProj;
+    mat4 prevUnjitteredViewProj;
+    vec4 jitterParams;
 } ubo;
 
 layout(set = 2, binding = 0) uniform sampler2D uWaveDispFoam;

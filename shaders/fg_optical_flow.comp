@@ -1,0 +1,59 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uPrevLuma;
+layout(set = 0, binding = 1) uniform sampler2D uCurrLuma;
+layout(set = 0, binding = 2) uniform sampler2D uMotionVectors;
+layout(set = 0, binding = 3) uniform sampler2D uPrevFlow;
+layout(set = 0, binding = 4, rg16f) uniform writeonly image2D outFlow;
+
+layout(push_constant) uniform FlowPC {
+    vec4 params; // x: level (0 = coarsest, >0 = refine), y: searchRadiusTexels
+} pc;
+
+float blockSAD(vec2 currUV, vec2 prevUV, vec2 texel) {
+    float sad = 0.0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            vec2 off = vec2(float(x), float(y)) * texel;
+            float lC = textureLod(uCurrLuma, clamp(currUV + off, vec2(0.001), vec2(0.999)), 0.0).r;
+            float lP = textureLod(uPrevLuma, clamp(prevUV + off, vec2(0.001), vec2(0.999)), 0.0).r;
+            sad += abs(lC - lP);
+        }
+    }
+    return sad;
+}
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(outFlow);
+    if (gid.x >= size.x || gid.y >= size.y) return;
+
+    vec2 texel = 1.0 / vec2(size);
+    vec2 uv = (vec2(gid) + 0.5) * texel;
+
+    vec2 geomFlow = textureLod(uMotionVectors, uv, 0.0).rg;
+    vec2 baseFlow = (pc.params.x < 0.5) ? geomFlow : textureLod(uPrevFlow, uv, 0.0).rg;
+
+    vec2 bestFlow = baseFlow;
+    float bestCost = blockSAD(uv, uv - baseFlow, texel);
+
+    // Search 3x3 neighborhood around initial flow to refine dynamic clouds/waves/shadows
+    float stepScale = max(pc.params.y, 1.0);
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            if (dx == 0 && dy == 0) continue;
+            vec2 cand = baseFlow + vec2(float(dx), float(dy)) * texel * stepScale;
+            // Regularize toward geometry motion vector so flat sky doesn't drift
+            float reg = length(cand - geomFlow) * 0.65;
+            float cost = blockSAD(uv, uv - cand, texel) + reg;
+            if (cost < bestCost) {
+                bestCost = cost;
+                bestFlow = cand;
+            }
+        }
+    }
+
+    imageStore(outFlow, gid, vec4(bestFlow, 0.0, 1.0));
+}

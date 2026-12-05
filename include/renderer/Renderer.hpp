@@ -8,6 +8,7 @@
 #include "renderer/MaterialLibrary.hpp"
 #include "renderer/PrecipitationRenderer.hpp"
 #include "renderer/RayTracingManager.hpp"
+#include "renderer/FrameGenSystem.hpp"
 #include "renderer/ShadowRenderer.hpp"
 #include "renderer/SkyRenderer.hpp"
 #include "renderer/VolumetricRenderer.hpp"
@@ -83,6 +84,7 @@ public:
     );
 
     float getAspectRatio() const;
+    void setSmokeTestMode(bool smoke) { m_isSmokeTest = smoke; }
 
     PluginManager& getPluginManager() { return *m_pluginManager; }
     ContentPackManager& getContentPackManager() { return *m_contentPackManager; }
@@ -92,7 +94,7 @@ private:
     void createPipelines();
     void createScreenResources(uint32_t width, uint32_t height);
     void updateUBO(uint32_t frameIndex, const Camera& camera, const TerrainConfig& config, float time);
-    void runBloomPasses(rhi::RHICommandList& cmd, const TerrainConfig& config);
+    void runBloomPasses(rhi::RHICommandList& cmd, const rhi::RHITexture& srcHDR, const TerrainConfig& config);
     void drawImGui(const Camera& camera, ChunkManager& chunkManager, TerrainConfig& config, HUDInfo& hudInfo);
 
 private:
@@ -109,6 +111,7 @@ private:
     std::unique_ptr<VolumetricRenderer> m_volumetricRenderer;
     std::unique_ptr<WaterRenderer> m_waterRenderer;
     std::unique_ptr<RayTracingManager> m_rayTracingManager;
+    std::unique_ptr<FrameGenSystem> m_frameGenSystem;
     std::unique_ptr<PluginManager> m_pluginManager;
     std::unique_ptr<ContentPackManager> m_contentPackManager;
     GlobalUBO m_currentUBO{};
@@ -120,7 +123,12 @@ private:
     uint32_t m_screenWidth = 0;
     uint32_t m_screenHeight = 0;
     std::unique_ptr<rhi::RHITexture> m_hdrColor;
+    std::unique_ptr<rhi::RHITexture> m_motionVectors;
+    std::unique_ptr<rhi::RHITexture> m_reactiveMask;
+    std::array<std::unique_ptr<rhi::RHITexture>, 2> m_taaHistory;
+    std::array<std::unique_ptr<rhi::RHITexture>, 2> m_sceneLDR;
     std::unique_ptr<rhi::RHITexture> m_sceneDepth;
+    std::unique_ptr<rhi::RHITexture> m_prevSceneDepth;
     std::unique_ptr<rhi::RHITexture> m_opaqueColorCopy;
     std::unique_ptr<rhi::RHITexture> m_opaqueDepthCopy;
     std::unique_ptr<rhi::RHITexture> m_blackFallbackTex;
@@ -128,11 +136,26 @@ private:
     std::array<std::unique_ptr<rhi::RHITexture>, BLOOM_MIP_COUNT> m_bloomDownMips;
     std::array<std::unique_ptr<rhi::RHITexture>, BLOOM_MIP_COUNT - 1> m_bloomUpMips;
     std::unique_ptr<rhi::RHISampler> m_linearSampler;
+    std::unique_ptr<rhi::RHISampler> m_pointSampler;
 
+    std::unique_ptr<rhi::RHIPipeline> m_taaPipeline;
     std::unique_ptr<rhi::RHIPipeline> m_bloomDownPipeline;
     std::unique_ptr<rhi::RHIPipeline> m_bloomUpPipeline;
     std::unique_ptr<rhi::RHIPipeline> m_postProcessPipeline;
+    std::unique_ptr<rhi::RHIPipeline> m_presentBlitPipeline;
 
     FoliageKey m_lastFoliageKey;
     float m_lastTime = 0.0f;
+    float m_lastDeltaTime = 0.016f;
+    uint32_t m_temporalParity = 0;
+    uint32_t m_frameNumber = 0;
+    bool m_hasTemporalHistory = false;
+    bool m_sceneCut = true;
+    bool m_isSmokeTest = false;
+    glm::mat4 m_prevViewProj{1.0f};
+    glm::mat4 m_prevUnjitteredViewProj{1.0f};
+    glm::vec2 m_prevJitter{0.0f};
+    glm::vec3 m_prevCamPos{0.0f};
+    uint32_t m_prevPresetType = 0;
+    uint32_t m_prevSeed = 0;
 };
