@@ -170,12 +170,16 @@ void main() {
         albedo = mix(albedo, vec3(0.55, 0.52, 0.38), smoothstep(0.78, 0.92, speck) * 0.35);
         N = normalize(N + vec3(cos(ang), 0.0, sin(ang)) * ((rib - 0.5) * 0.45));
     } else {
-        float leafLayer = (inObjType == 0u) ? 10.0 : 0.0;
+        float leafLayer = (inObjType == 0u) ? 10.0 : ((inObjType == 8u || inObjType == 9u) ? 14.0 : 0.0);
         vec4 texAlb = texture(uMaterialAlbedo, vec3(inUV * 1.8, leafLayer));
         vec4 texNorm = texture(uMaterialNormalORM, vec3(inUV * 1.8, leafLayer));
         float cluster = noise3D(inLocalPos * 3.8 + vec3(0.0, inLocalPos.y * 1.2, 0.0));
         float crownAO = smoothstep(-0.2, 1.0, N.y) * 0.45 + 0.55;
         albedo *= mix(0.70, 1.32, cluster * 0.5 + texAlb.a * 0.5) * crownAO;
+        if (inObjType == 11u) {
+            float frost = clamp(ubo.weatherParams.z, 0.0, 1.0);
+            albedo = mix(albedo, vec3(0.82, 0.88, 0.94), frost * 0.65 * smoothstep(0.2, 0.9, N.y));
+        }
         foliageAO = mix(0.65, 1.0, texNorm.w);
         vec2 txy = texNorm.xy * 2.0 - 1.0;
         N = normalize(N + vec3(txy.x, (cluster - 0.5) * 0.35, txy.y) * 0.34);
