@@ -13,6 +13,7 @@ int main(int argc, char** argv) {
         bool smokeTest = false;
         bool enableRT = false;
         bool enableFG = false;
+        bool playerMode = false;
         int materialRes = 0;
         std::string extraPluginDir;
 
@@ -34,6 +35,8 @@ int main(int argc, char** argv) {
                 enableRT = true;
             } else if (arg == "--enable-fg") {
                 enableFG = true;
+            } else if (arg == "--player-mode") {
+                playerMode = true;
             } else if (arg == "--material-res" && i + 1 < argc) {
                 materialRes = std::stoi(argv[++i]);
             } else if (arg == "--plugin-dir" && i + 1 < argc) {
@@ -67,6 +70,11 @@ int main(int argc, char** argv) {
 
         if (materialRes == 1024 || materialRes == 2048) {
             app.getConfig().materialResolution = materialRes;
+        }
+
+        if (playerMode) {
+            app.getConfig().playerMode = true;
+            std::cout << "[CLI] Player Walk Mode enabled" << std::endl;
         }
 
         if (smokeTest) {

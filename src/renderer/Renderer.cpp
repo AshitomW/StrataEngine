@@ -484,7 +484,8 @@ void Renderer::drawImGui(const Camera& camera, ChunkManager& chunkManager, Terra
                                  ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
                                  ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs;
         if (ImGui::Begin("##MinimalHUD", nullptr, flags)) {
-            ImGui::Text("[H] Show HUD | [Tab] Unlock Mouse | %s | %.0f FPS (%.2f ms GPU)",
+            ImGui::Text("[H] Show HUD | [Tab] Unlock | [Y] %s | %s | %.0f FPS (%.2f ms GPU)",
+                        config.playerMode ? "Player" : "FreeFly",
                         m_device.getBackendName(), hudInfo.fps, m_device.getLastGpuFrameTimeMs());
         }
         ImGui::End();
@@ -506,6 +507,23 @@ void Renderer::drawImGui(const Camera& camera, ChunkManager& chunkManager, Terra
             glm::vec3 pos = camera.getPosition();
             ImGui::Text("Camera: (%.1f, %.1f, %.1f)", pos.x, pos.y, pos.z);
             ImGui::Text("Mouse: %s ([Tab] to toggle)", hudInfo.mouseCaptured ? "CAPTURED" : "UNLOCKED");
+
+            ImGui::Separator();
+            ImGui::Checkbox("Player Walk Mode [Y]", &config.playerMode);
+            if (config.playerMode) {
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Snap to Ground")) {
+                    hudInfo.snapRequested = true;
+                }
+                ImGui::Checkbox("Head-Bob", &config.playerHeadBob);
+                const char* stateLabel = hudInfo.playerState.swimming
+                    ? "Swimming"
+                    : (hudInfo.playerState.onStructure
+                        ? "On Structure"
+                        : (hudInfo.playerState.grounded ? "Grounded" : "Airborne"));
+                ImGui::Text("State: %s | Speed: %.1f m/s | Ground Y: %.1f m",
+                            stateLabel, hudInfo.playerState.speed, hudInfo.playerState.groundHeight);
+            }
 
             auto passTimings = m_device.getLastPassTimings();
             if (!passTimings.empty() && ImGui::TreeNode("Pass Breakdown")) {

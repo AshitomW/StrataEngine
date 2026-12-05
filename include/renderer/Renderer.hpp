@@ -31,6 +31,8 @@ struct HUDInfo {
     size_t activeChunks = 0;
     bool showHUD = true;
     bool mouseCaptured = true;
+    bool snapRequested = false;
+    PlayerState playerState{};
     std::string presetName = "Mountains";
 };
 

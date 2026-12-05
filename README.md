@@ -47,8 +47,13 @@ Real-time procedural terrain rendering engine built with C++17, an RHI supportin
 - **Physical Clipmap Water**:
   - `192×192` concentric radial clipmap mesh driven by compute JONSWAP wave spectra (`water_spectrum.comp`) and interactive ripple ping-pong (`water_ripples.comp`).
   - Depth-buffer Beer-Lambert refraction, seabed caustics, screen-space raymarched reflections (SSR), Fresnel specular glint, shoreline foam, and underwater distortion/absorption.
-- **Cached Instanced Foliage**:
-  - Layered pines, multi-lobe oaks, segmented palms, dual-arm cacti, granite/sandstone boulders, wild grass tufts, and bamboo clusters with procedural bark, foliage, rock grain shaders, and per-chunk CPU scatter caching.
+- **Biome-Dynamic Cached Instanced Foliage (12 Models)**:
+  - Layered pines, multi-lobe oaks, palms, saguaro cacti, granite/sandstone boulders, meadow grass, bamboo clusters, mangrove/swamp willows, tropical ferns, cattail reeds, and arctic tundra shrubs.
+  - Adapts species, density, shoreline/wetland zoning, and orchard row alignment dynamically per biome and nearby structures.
+- **10-Category Procedural Structure Generator (`StructureRenderer`)**:
+  - 18 procedural PBR meshes with CSM shadows, Hardware RT BLAS/TLAS integration, and OBB + walkable deck collision across all 10 categories: Forests & Shrines, Water Bodies (Docks & Waterfalls), Mountains (Watchtowers), Caves & Mine Tunnels, Human Settlements (Villages & Town Halls), Infrastructure (Roads, Bridges, Railways, Power-Line Pylons), Agriculture (Barns, Silos, Windmills, Rice Paddies), Rock & Desert Arches/Hoodoos, Wetlands (Stilt Shacks), and Ruins (Stepped Temples & Colonnades).
+- **Walkable Player Mode (`[Y]` / `--player-mode`)**:
+  - Switch seamlessly between Free-Fly and grounded Human Walk Mode (`1.75 m` standing eye height, `1.05 m` crouch, walking/sprinting, jumping with coyote time, swimming/diving in water, head-bob, and collision across terrain slopes, bridges, docks, caves, buildings, and tree trunks).
 
 ---
 
@@ -61,6 +66,8 @@ Real-time procedural terrain rendering engine built with C++17, an RHI supportin
 ./build/strata --backend vulkan                   # Force Vulkan backend
 ./build/strata --enable-rt                        # Enable Hardware Ray Tracing (with software fallback)
 ./build/strata --enable-fg                        # Enable 2x Optical-Flow Frame Generation
+./build/strata --player-mode                      # Start directly in walkable Player Mode
+./build/strata --material-res 2048                # Use 2048x2048 16-layer PBR material arrays
 ./build/strata --plugin-dir <path>                # Scan an additional directory for native plugins & content packs
 ./build/strata --smoke-test                       # Render 5 frames cleanly and print GPU/CPU/pass timings
 ```
@@ -68,9 +75,10 @@ Real-time procedural terrain rendering engine built with C++17, an RHI supportin
 ### Keyboard & Mouse
 | Key | Description |
 | :--- | :--- |
-| **W, A, S, D** | Fly camera forward, left, backward, right |
-| **Shift** | Turbo speed boost |
-| **Space / Q** | Fly upward / downward |
+| **W, A, S, D** | Move camera (Fly in FreeFly, Walk/Swim on ground in Player Mode) |
+| **Shift / Ctrl** | Turbo (FreeFly) or Sprint / Crouch & Dive (Player Mode) |
+| **Space / Q** | Fly up/down (FreeFly) or Jump / Swim up (Player Mode) |
+| **Y** | Toggle between Free-Fly Camera and Walkable Player Mode |
 | **Tab / Esc** | Toggle mouse capture (unlock cursor for ImGui panel) / Exit |
 | **1 - 9** | Switch biome presets (Mountains, Hills, Canyons, Islands, Multi-Biome, Alpine Valley, Arctic Tundra, Autumn Highlands, Karst Peaks) |
 | **R** | Randomize world seed |
@@ -109,6 +117,7 @@ StrataEngine/
 │   ├── taa.comp, fg_*.comp, present_blit.{vert,frag}
 │   ├── terrain.{comp,vert,frag}, shadow_terrain.vert
 │   ├── foliage.{vert,frag}, shadow_foliage.vert
+│   ├── structure.{vert,frag}, shadow_structure.vert
 │   ├── sky.{vert,frag}, precipitation.{vert,frag}, postprocess.{vert,frag}
 │   └── water*.{comp,vert,frag}
 └── src/
