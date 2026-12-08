@@ -52,3 +52,4 @@ private:
     std::array<std::unique_ptr<rhi::RHITexture>, 3> m_flowLevels; // [0]=1/8, [1]=1/4, [2]=1/2
     std::unique_ptr<rhi::RHITexture> m_fgOutput;
 };
+

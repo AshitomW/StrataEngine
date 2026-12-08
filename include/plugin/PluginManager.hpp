@@ -88,3 +88,4 @@ private:
     static PluginManager* s_activeInstance;
     static std::string s_loadingPluginId;
 };
+

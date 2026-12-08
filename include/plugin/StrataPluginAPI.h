@@ -112,3 +112,4 @@ typedef void (*StrataPluginShutdownFn)(void);
 #ifdef __cplusplus
 }
 #endif
+

@@ -114,3 +114,4 @@ void main() {
     vec3 resolved = mix(clampedHist, curr, alpha);
     imageStore(outResolved, gid, vec4(max(resolved, vec3(0.0)), 1.0));
 }
+

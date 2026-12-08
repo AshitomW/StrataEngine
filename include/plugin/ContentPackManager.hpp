@@ -58,3 +58,4 @@ public:
 private:
     std::vector<ContentPackInfo> m_packs;
 };
+

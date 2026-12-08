@@ -9,3 +9,4 @@ void main() {
     vec3 col = texture(uDisplayTex, inUV).rgb;
     outColor = vec4(max(col, vec3(0.0)), 1.0);
 }
+

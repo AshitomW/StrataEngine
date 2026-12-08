@@ -30,3 +30,4 @@ const char* strataMetalFXCapabilities(const rhi::RHIDevice& device) {
     }
     return "MetalFX Unsupported on GPU";
 }
+

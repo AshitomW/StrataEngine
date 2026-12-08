@@ -28,3 +28,4 @@ void main() {
         imageStore(outLuma, gid, vec4(0.25 * (a + b + c + d), 0.0, 0.0, 1.0));
     }
 }
+

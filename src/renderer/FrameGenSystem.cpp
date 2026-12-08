@@ -196,3 +196,4 @@ StrataFrameGenVTable FrameGenSystem::getVTable() {
     };
     return vt;
 }
+

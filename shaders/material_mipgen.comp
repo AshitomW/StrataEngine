@@ -49,3 +49,4 @@ void main() {
     imageStore(outAlbedoHeight, dstCoord, albOut);
     imageStore(outNormalORM, dstCoord, vec4(unitNorm.x * 0.5 + 0.5, unitNorm.y * 0.5 + 0.5, filteredRough, aoSum * 0.25));
 }
+

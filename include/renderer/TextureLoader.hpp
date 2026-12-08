@@ -25,3 +25,4 @@ LoadedImage loadHeightmap16(const std::filesystem::path& path);
 void resizeNearestOrBilinearRGBA8(const LoadedImage& src, uint32_t targetW, uint32_t targetH, std::vector<uint8_t>& outRGBA);
 
 } // namespace TextureLoader
+

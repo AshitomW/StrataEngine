@@ -66,3 +66,4 @@ void main() {
 
     imageStore(outInterpolated, gid, vec4(max(outRgb, vec3(0.0)), 1.0));
 }
+

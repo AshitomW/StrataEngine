@@ -27,3 +27,4 @@ void main() {
 
     outVerts.verts[idx] = vec4(wx, h, wz, 1.0);
 }
+

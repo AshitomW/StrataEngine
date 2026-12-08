@@ -3,7 +3,7 @@
 #include <cmath>
 #include <iostream>
 
-RayTracingManager::RayTracingManager(rhi::RHIDevice& device, uint32_t width, uint32_t height, FoliageRenderer& foliage)
+RayTracingManager::RayTracingManager(rhi::RHIDevice& device, uint32_t width, uint32_t height, FoliageRenderer& foliage, const StructureRenderer* structures)
     : m_device(device), m_supported(device.supportsHardwareRayTracing()) {
     rhi::SamplerDesc pDesc{};
     pDesc.minFilter = rhi::Filter::Nearest;
@@ -64,6 +64,32 @@ RayTracingManager::RayTracingManager(rhi::RHIDevice& device, uint32_t width, uin
             }
         }
     });
+
+    if (structures) {
+        const auto& sMeshes = structures->getModelMeshes();
+        std::vector<rhi::BLASDesc> sDescs(sMeshes.size());
+        m_structureBLASes.resize(sMeshes.size());
+        for (size_t i = 0; i < sMeshes.size(); ++i) {
+            rhi::BLASDesc bd{};
+            bd.vertexBuffer = &structures->getVertexBuffer();
+            bd.vertexCount = structures->getVertexCount();
+            bd.vertexStride = sizeof(StructureVertex);
+            bd.vertexOffset = 0;
+            bd.indexBuffer = &structures->getIndexBuffer();
+            bd.indexCount = sMeshes[i].indexCount;
+            bd.firstIndex = sMeshes[i].firstIndex;
+            bd.allowUpdate = false;
+            sDescs[i] = bd;
+            m_structureBLASes[i] = device.createBLAS(bd);
+        }
+        device.executeImmediateCompute([&](rhi::RHICommandList& cmd) {
+            for (size_t i = 0; i < sMeshes.size(); ++i) {
+                if (m_structureBLASes[i]) {
+                    cmd.buildBLAS(*m_structureBLASes[i], sDescs[i]);
+                }
+            }
+        });
+    }
 
     rhi::ComputePipelineDesc shDesc{};
     shDesc.computeShader = "rt_shadows.comp";
@@ -153,7 +179,8 @@ void RayTracingManager::updateAccelerationStructures(
     rhi::RHICommandList& cmd,
     ChunkManager& chunkManager,
     const FoliageRenderer& foliage,
-    const glm::vec3& cameraPos
+    const glm::vec3& cameraPos,
+    const StructureRenderer* structures
 ) {
     if (!m_supported || !m_tlas) return;
 
@@ -216,6 +243,33 @@ void RayTracingManager::updateAccelerationStructures(
             inst.customIndex = static_cast<uint32_t>(type + 1);
             inst.mask = 0xFF;
             instances.push_back(inst);
+        }
+    }
+
+    if (structures && !m_structureBLASes.empty()) {
+        const auto& sByType = structures->getInstancesByType();
+        for (size_t type = 0; type < sByType.size() && type < m_structureBLASes.size(); ++type) {
+            if (!m_structureBLASes[type]) continue;
+            for (const auto& si : sByType[type]) {
+                if (instances.size() >= MAX_TLAS_INSTANCES) break;
+                float dx = si.posScale.x - cameraPos.x;
+                float dz = si.posScale.z - cameraPos.z;
+                if (dx * dx + dz * dz > 220.0f * 220.0f) continue;
+
+                float s = si.posScale.w;
+                float rot = si.params.x;
+                float c = std::cos(rot) * s;
+                float sn = std::sin(rot) * s;
+
+                rhi::TLASInstance inst{};
+                inst.blas = m_structureBLASes[type].get();
+                inst.transform3x4[0] = c;    inst.transform3x4[1] = 0.0f; inst.transform3x4[2] = -sn; inst.transform3x4[3] = si.posScale.x;
+                inst.transform3x4[4] = 0.0f; inst.transform3x4[5] = s;    inst.transform3x4[6] = 0.0f; inst.transform3x4[7] = si.posScale.y;
+                inst.transform3x4[8] = sn;   inst.transform3x4[9] = 0.0f; inst.transform3x4[10] = c;   inst.transform3x4[11] = si.posScale.z;
+                inst.customIndex = static_cast<uint32_t>(type + 32);
+                inst.mask = 0xFF;
+                instances.push_back(inst);
+            }
         }
     }
 

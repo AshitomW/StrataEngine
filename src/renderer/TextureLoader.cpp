@@ -361,3 +361,4 @@ void resizeNearestOrBilinearRGBA8(const LoadedImage& src, uint32_t targetW, uint
 }
 
 } // namespace TextureLoader
+

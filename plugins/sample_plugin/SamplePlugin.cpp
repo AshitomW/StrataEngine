@@ -54,3 +54,4 @@ STRATA_EXPORT void strataPluginShutdown(void) {
 }
 
 }
+

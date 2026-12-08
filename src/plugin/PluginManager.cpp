@@ -257,3 +257,4 @@ void PluginManager::hostLogMessage(int level, const char* msg) {
     const char* tag = (level >= 2) ? "[PluginError]" : ((level == 1) ? "[PluginWarn]" : "[Plugin]");
     std::cout << tag << " " << (msg ? msg : "") << std::endl;
 }
+
