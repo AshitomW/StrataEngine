@@ -10,6 +10,11 @@ GTAORenderer::GTAORenderer(rhi::RHIDevice& device) {
     sampDesc.addressW = rhi::AddressMode::ClampToEdge;
     m_sampler = device.createSampler(sampDesc);
 
+    rhi::SamplerDesc pointDesc = sampDesc;
+    pointDesc.minFilter = rhi::Filter::Nearest;
+    pointDesc.magFilter = rhi::Filter::Nearest;
+    m_pointSampler = device.createSampler(pointDesc);
+
     rhi::ComputePipelineDesc gtaoDesc{};
     gtaoDesc.computeShader = "gtao.comp";
     gtaoDesc.numStorageBuffers = 0;
@@ -43,7 +48,7 @@ void GTAORenderer::resize(rhi::RHIDevice& device, uint32_t fullWidth, uint32_t f
     rhi::TextureDesc desc{};
     desc.width = hw;
     desc.height = hh;
-    desc.format = rhi::Format::R16F;
+    desc.format = rhi::Format::RGBA16F;
     desc.usage = rhi::TextureUsage::Sampled | rhi::TextureUsage::Storage;
 
     m_aoRaw = device.createTexture(desc);
@@ -66,7 +71,7 @@ void GTAORenderer::compute(
 
     cmd.textureBarrier(*m_aoRaw, rhi::TextureLayout::ShaderReadOnly, rhi::TextureLayout::General);
     cmd.bindComputePipeline(*m_gtaoPipeline);
-    cmd.bindTexture(0, sceneDepth, *m_sampler);
+    cmd.bindTexture(0, sceneDepth, *m_pointSampler);
     cmd.bindStorageTexture(1, *m_aoRaw);
 
     GTAOPushConstants pc{};
@@ -80,7 +85,7 @@ void GTAORenderer::compute(
     cmd.textureBarrier(*m_aoBlur, rhi::TextureLayout::ShaderReadOnly, rhi::TextureLayout::General);
     cmd.bindComputePipeline(*m_blurPipeline);
     cmd.bindTexture(0, *m_aoRaw, *m_sampler);
-    cmd.bindTexture(1, sceneDepth, *m_sampler);
+    cmd.bindTexture(1, sceneDepth, *m_pointSampler);
     cmd.bindStorageTexture(2, *m_aoBlur);
     cmd.dispatch((m_halfWidth + 7) / 8, (m_halfHeight + 7) / 8, 1);
     cmd.textureBarrier(*m_aoBlur, rhi::TextureLayout::General, rhi::TextureLayout::ShaderReadOnly);

@@ -29,14 +29,14 @@ void main() {
         return;
     }
 
-    vec4 center = texture(uPrevRipples, uv);
+    vec4 center = textureLod(uPrevRipples, uv, 0.0);
     float hC = center.r;
     float vel = center.g;
 
-    float hL = texture(uPrevRipples, uv - vec2(texel.x, 0.0)).r;
-    float hR = texture(uPrevRipples, uv + vec2(texel.x, 0.0)).r;
-    float hD = texture(uPrevRipples, uv - vec2(0.0, texel.y)).r;
-    float hU = texture(uPrevRipples, uv + vec2(0.0, texel.y)).r;
+    float hL = textureLod(uPrevRipples, uv - vec2(texel.x, 0.0), 0.0).r;
+    float hR = textureLod(uPrevRipples, uv + vec2(texel.x, 0.0), 0.0).r;
+    float hD = textureLod(uPrevRipples, uv - vec2(0.0, texel.y), 0.0).r;
+    float hU = textureLod(uPrevRipples, uv + vec2(0.0, texel.y), 0.0).r;
 
     float laplacian = (hL + hR + hD + hU) - 4.0 * hC;
     float dt = clamp(pc.rippleParams.y, 0.001, 0.025);

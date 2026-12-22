@@ -3,7 +3,7 @@
 layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(set = 0, binding = 0) uniform sampler2D uSrcTex;
-layout(set = 0, binding = 1, r16f) uniform writeonly image2D outLuma;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D outLuma;
 
 layout(push_constant) uniform LumaPC {
     vec4 params; // x: mode (0 = RGB->Luma, 1 = Luma downsample)

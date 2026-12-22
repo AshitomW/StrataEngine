@@ -17,8 +17,13 @@ uint hashU3(uvec3 p, uint seed) {
     return h;
 }
 
+int imod(int x, int p) {
+    int r = x - (x / p) * p;
+    return (r < 0) ? (r + p) : r;
+}
+
 vec3 hash3Periodic(ivec3 p, int period, uint seed) {
-    ivec3 m = ((p % period) + period) % period;
+    ivec3 m = ivec3(imod(p.x, period), imod(p.y, period), imod(p.z, period));
     uint h1 = hashU3(uvec3(m), seed);
     uint h2 = hashU3(uvec3(m), seed + 131u);
     uint h3 = hashU3(uvec3(m), seed + 257u);

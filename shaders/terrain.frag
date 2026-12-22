@@ -113,9 +113,7 @@ float fbm(vec2 p, int octaves) {
 }
 
 // 3-tap Hex-Grid Stochastic Tiling with derivative-preserving textureGrad
-void sampleHexLayer(float layer, vec2 uv, out vec4 albedoH, out vec4 normORM) {
-    vec2 dx = dFdx(uv);
-    vec2 dy = dFdy(uv);
+void sampleHexLayer(float layer, vec2 uv, vec2 dx, vec2 dy, out vec4 albedoH, out vec4 normORM) {
 
     const float s = 1.7320508; // sqrt(3)
     mat2 skew = mat2(1.0, -0.57735027, 0.0, 1.15470054);
@@ -156,13 +154,11 @@ void sampleHexLayer(float layer, vec2 uv, out vec4 albedoH, out vec4 normORM) {
 }
 
 // Legacy 2-tap Stochastic UV tiling fallback
-void sampleStochasticLayer(float layer, vec2 uv, out vec4 albedoH, out vec4 normORM) {
+void sampleStochasticLayer(float layer, vec2 uv, vec2 dx, vec2 dy, out vec4 albedoH, out vec4 normORM) {
     if (ubo.materialParams.z > 0.5) {
-        sampleHexLayer(layer, uv, albedoH, normORM);
+        sampleHexLayer(layer, uv, dx, dy, albedoH, normORM);
         return;
     }
-    vec2 dx = dFdx(uv);
-    vec2 dy = dFdy(uv);
     vec2 cell = floor(uv * 0.5);
     float rnd = hash12(cell);
     vec2 off = hash22(cell) * 0.5;
@@ -233,7 +229,9 @@ vec2 computePOM(float layer, vec2 uv, vec3 viewTS, float scale, out float pomSel
 }
 
 // Triplanar projection for steep cliffs
-void sampleTriplanarLayer(float layer, vec3 worldPos, vec3 N, out vec4 albedoH, out vec4 normORM) {
+void sampleTriplanarLayer(float layer, vec3 worldPos, vec3 N,
+                          vec2 dxX, vec2 dyX, vec2 dxY, vec2 dyY, vec2 dxZ, vec2 dyZ,
+                          out vec4 albedoH, out vec4 normORM) {
     vec3 w = pow(abs(N), vec3(4.0));
     w /= max(w.x + w.y + w.z, 1e-4);
 
@@ -241,14 +239,14 @@ void sampleTriplanarLayer(float layer, vec3 worldPos, vec3 N, out vec4 albedoH, 
     vec2 uvY = worldPos.xz * 0.085;
     vec2 uvZ = worldPos.xy * 0.085;
 
-    vec4 ax = texture(uMaterialAlbedo, vec3(uvX, layer));
-    vec4 ay = texture(uMaterialAlbedo, vec3(uvY, layer));
-    vec4 az = texture(uMaterialAlbedo, vec3(uvZ, layer));
+    vec4 ax = textureGrad(uMaterialAlbedo, vec3(uvX, layer), dxX, dyX);
+    vec4 ay = textureGrad(uMaterialAlbedo, vec3(uvY, layer), dxY, dyY);
+    vec4 az = textureGrad(uMaterialAlbedo, vec3(uvZ, layer), dxZ, dyZ);
     albedoH = ax * w.x + ay * w.y + az * w.z;
 
-    vec4 nx = texture(uMaterialNormalORM, vec3(uvX, layer));
-    vec4 ny = texture(uMaterialNormalORM, vec3(uvY, layer));
-    vec4 nz = texture(uMaterialNormalORM, vec3(uvZ, layer));
+    vec4 nx = textureGrad(uMaterialNormalORM, vec3(uvX, layer), dxX, dyX);
+    vec4 ny = textureGrad(uMaterialNormalORM, vec3(uvY, layer), dxY, dyY);
+    vec4 nz = textureGrad(uMaterialNormalORM, vec3(uvZ, layer), dxZ, dyZ);
     normORM = nx * w.x + ny * w.y + nz * w.z;
 }
 
@@ -287,14 +285,14 @@ float sampleTerrainShadow(vec3 worldPos, vec3 N, vec3 L, float viewDepth) {
         float spread = (cascade == 0) ? 1.8 : 2.2;
         for (int i = 0; i < 8; ++i) {
             vec2 suv = atlasUV + (rot * poisson[i]) * texel * spread;
-            float d = texture(uShadowAtlas, suv).r;
+            float d = textureLod(uShadowAtlas, suv, 0.0).r;
             shadow += ((proj.z - bias) <= d) ? 1.0 : 0.0;
         }
         shadow *= 0.125;
     } else {
         vec2 offs[4] = vec2[4](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0), vec2(1.0, 1.0));
         for (int i = 0; i < 4; ++i) {
-            float d = texture(uShadowAtlas, atlasUV + offs[i] * texel * 1.5).r;
+            float d = textureLod(uShadowAtlas, atlasUV + offs[i] * texel * 1.5, 0.0).r;
             shadow += ((proj.z - bias) <= d) ? 1.0 : 0.0;
         }
         shadow *= 0.25;
@@ -484,8 +482,18 @@ void main() {
     vec3 T = normalize(cross(upRef, N));
     vec3 B = cross(N, T);
 
+    vec2 uvBase = inWorldPos.xz * 0.14;
+    vec2 uvDx = dFdx(uvBase);
+    vec2 uvDy = dFdy(uvBase);
+    vec2 triDxX = dFdx(inWorldPos.zy * 0.085);
+    vec2 triDyX = dFdy(inWorldPos.zy * 0.085);
+    vec2 triDxY = dFdx(inWorldPos.xz * 0.085);
+    vec2 triDyY = dFdy(inWorldPos.xz * 0.085);
+    vec2 triDxZ = dFdx(inWorldPos.xy * 0.085);
+    vec2 triDyZ = dFdy(inWorldPos.xy * 0.085);
+
     if (ubo.shadowParams.w > 0.5) {
-        vec2 uv = inWorldPos.xz * 0.14;
+        vec2 uv = uvBase;
 
         // Near-camera POM using the dominant material layer
         float pomScale = ubo.materialParams.x * (1.0 - smoothstep(22.0, 38.0, camDist));
@@ -510,12 +518,12 @@ void main() {
         for (int i = 0; i < 15; ++i) {
             if (weights[i] > 0.04) {
                 if (camDist > 420.0) {
-                    albedos[i] = texture(uMaterialAlbedo, vec3(uv * 0.65, float(i)));
-                    norms[i] = texture(uMaterialNormalORM, vec3(uv * 0.65, float(i)));
+                    albedos[i] = textureGrad(uMaterialAlbedo, vec3(uv * 0.65, float(i)), uvDx * 0.65, uvDy * 0.65);
+                    norms[i] = textureGrad(uMaterialNormalORM, vec3(uv * 0.65, float(i)), uvDx * 0.65, uvDy * 0.65);
                 } else if (camDist < 220.0 && slope > 0.35 && (i == 1 || i == 4 || i == 5 || i == 13 || i == 14)) {
-                    sampleTriplanarLayer(float(i), inWorldPos, N, albedos[i], norms[i]);
+                    sampleTriplanarLayer(float(i), inWorldPos, N, triDxX, triDyX, triDxY, triDyY, triDxZ, triDyZ, albedos[i], norms[i]);
                 } else {
-                    sampleStochasticLayer(float(i), uv, albedos[i], norms[i]);
+                    sampleStochasticLayer(float(i), uv, uvDx, uvDy, albedos[i], norms[i]);
                 }
                 maxH = max(maxH, albedos[i].a + weights[i]);
             }
@@ -683,15 +691,15 @@ void main() {
     float ao = slopeAO * valleyAO * bakedAO;
 
     float iblStrength = ubo.atmosphereParams.w;
-    vec3 skyZenithLUT  = texture(uSkyViewLUT, dirToSkyViewUV(vec3(0.0, 0.85, 0.1))).rgb;
-    vec3 skyHorizonLUT = texture(uSkyViewLUT, dirToSkyViewUV(normalize(vec3(D.x, 0.06, D.z)))).rgb;
+    vec3 skyZenithLUT  = textureLod(uSkyViewLUT, dirToSkyViewUV(vec3(0.0, 0.85, 0.1)), 0.0).rgb;
+    vec3 skyHorizonLUT = textureLod(uSkyViewLUT, dirToSkyViewUV(normalize(vec3(D.x, 0.06, D.z))), 0.0).rgb;
     vec3 skyAmb    = skyZenithLUT * 0.55 + ubo.skyColorZenith.rgb * ubo.skyColorZenith.a * 0.95 + vec3(0.015, 0.022, 0.038);
     vec3 groundAmb = skyHorizonLUT * 0.28 + ubo.skyColorHorizon.rgb * 0.25 * ubo.skyColorZenith.a + vec3(0.010, 0.012, 0.018);
     vec3 irradiance = mix(groundAmb, skyAmb, finalNormal.y * 0.5 + 0.5) * iblStrength;
 
     vec3 F_ibl = F_Schlick(NdotV, F0) * (1.0 - roughness * 0.75);
     vec3 reflDir = reflect(-V, finalNormal);
-    vec3 envSpec = texture(uSkyViewLUT, dirToSkyViewUV(vec3(reflDir.x, max(reflDir.y, 0.02), reflDir.z))).rgb * 0.45 * iblStrength;
+    vec3 envSpec = textureLod(uSkyViewLUT, dirToSkyViewUV(vec3(reflDir.x, max(reflDir.y, 0.02), reflDir.z)), 0.0).rgb * 0.45 * iblStrength;
     vec3 ambientPBR = (surfaceAlbedo * (1.0 - F_ibl) * irradiance + envSpec * F_ibl) * ao;
 
     vec3 litColor = ambientPBR + directPBR;
@@ -711,7 +719,7 @@ void main() {
     float fogFactor = clamp(distFog + valleyFog, 0.0, 1.0);
 
     vec3 fogDir = normalize(vec3(D.x, max(D.y, 0.015), D.z));
-    vec3 skyFog = texture(uSkyViewLUT, dirToSkyViewUV(fogDir)).rgb;
+    vec3 skyFog = textureLod(uSkyViewLUT, dirToSkyViewUV(fogDir), 0.0).rgb;
     float stormDim = smoothstep(0.60, 0.98, cloudCoverage);
     vec3 stormTint = mix(vec3(0.06, 0.07, 0.09), vec3(0.28, 0.30, 0.34), ubo.sunColor.a);
     vec3 fogColor = mix(skyFog, stormTint, stormDim * 0.65);

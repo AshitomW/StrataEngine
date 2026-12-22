@@ -43,7 +43,7 @@ float sampleShadow(vec3 worldPos, float distFromCam) {
 
     vec2 tileOffset = vec2(float(cascade % 2), float(cascade / 2)) * 0.5;
     vec2 atlasUV = tileOffset + tileUV * 0.5;
-    float d = texture(uShadowAtlas, atlasUV).r;
+    float d = textureLod(uShadowAtlas, atlasUV, 0.0).r;
     return (proj.z - 0.003 <= d) ? 1.0 : 0.0;
 }
 
@@ -58,7 +58,7 @@ void main() {
     }
 
     vec2 uv = (vec2(gid) + 0.5) / vec2(size);
-    float depth = texture(uDepthTex, uv).r;
+    float depth = textureLod(uDepthTex, uv, 0.0).r;
 
     vec3 camPos = godRays.cameraPos.xyz;
     vec3 farPos = reconstructWorldPos(uv, min(depth, 0.9999));

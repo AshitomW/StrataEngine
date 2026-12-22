@@ -30,8 +30,9 @@ MaterialLibrary::MaterialLibrary(rhi::RHIDevice& device, uint32_t resolution) {
     rhi::ComputePipelineDesc mipDesc{};
     mipDesc.computeShader = "material_mipgen.comp";
     mipDesc.numStorageBuffers = 0;
-    mipDesc.numSampledTextures = 0;
-    mipDesc.numStorageTextures = 4;
+    mipDesc.numSampledTextures = 2;
+    mipDesc.numStorageTextures = 2;
+    mipDesc.pushConstantSize = sizeof(glm::ivec4);
     mipDesc.localSizeX = 8;
     mipDesc.localSizeY = 8;
     mipDesc.localSizeZ = 1;
@@ -65,12 +66,15 @@ void MaterialLibrary::runToksvigMipgen(rhi::RHICommandList& cmd) {
     if (m_mipLevels <= 1) return;
     cmd.bindComputePipeline(*m_mipgenPipeline);
     for (uint32_t mip = 0; mip + 1 < m_mipLevels; ++mip) {
+        uint32_t srcRes = std::max(1u, m_resolution >> mip);
         uint32_t dstRes = std::max(1u, m_resolution >> (mip + 1));
         uint32_t groups = std::max(1u, (dstRes + 7u) / 8u);
-        cmd.bindStorageTextureMip(0, *m_albedoHeightArray, mip);
-        cmd.bindStorageTextureMip(1, *m_normalORMArray, mip);
+        cmd.bindTextureMip(0, *m_albedoHeightArray, *m_materialSampler, mip);
+        cmd.bindTextureMip(1, *m_normalORMArray, *m_materialSampler, mip);
         cmd.bindStorageTextureMip(2, *m_albedoHeightArray, mip + 1);
         cmd.bindStorageTextureMip(3, *m_normalORMArray, mip + 1);
+        glm::ivec4 pc(static_cast<int32_t>(dstRes), static_cast<int32_t>(dstRes), static_cast<int32_t>(LAYER_COUNT), static_cast<int32_t>(srcRes));
+        cmd.pushConstants(rhi::ShaderStage::Compute, &pc, sizeof(glm::ivec4));
         cmd.dispatch(groups, groups, LAYER_COUNT);
         cmd.textureBarrier(*m_albedoHeightArray, rhi::TextureLayout::General, rhi::TextureLayout::General);
         cmd.textureBarrier(*m_normalORMArray, rhi::TextureLayout::General, rhi::TextureLayout::General);
@@ -90,7 +94,7 @@ void MaterialLibrary::bakeProcedural(rhi::RHIDevice& device) {
             cmd.bindComputePipeline(*m_bakePipeline);
             cmd.bindStorageTextureMip(0, *m_albedoHeightArray, 0);
             cmd.bindStorageTextureMip(1, *m_normalORMArray, 0);
-            glm::ivec4 pc(static_cast<int32_t>(layerOffset), 0, 0, 0);
+            glm::ivec4 pc(static_cast<int32_t>(layerOffset), static_cast<int32_t>(m_resolution), static_cast<int32_t>(m_resolution), static_cast<int32_t>(LAYER_COUNT));
             cmd.pushConstants(rhi::ShaderStage::Compute, &pc, sizeof(glm::ivec4));
             cmd.dispatch(m_resolution / 8, m_resolution / 8, batchLayers);
         });

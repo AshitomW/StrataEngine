@@ -97,7 +97,7 @@ float sampleShadow(vec3 worldPos, vec3 N, vec3 L, float viewDepth) {
     float shadow = 0.0;
     vec2 offsets[4] = vec2[4](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0), vec2(1.0, 1.0));
     for (int i = 0; i < 4; ++i) {
-        float d = texture(uShadowAtlas, atlasUV + offsets[i] * texel).r;
+        float d = textureLod(uShadowAtlas, atlasUV + offsets[i] * texel, 0.0).r;
         shadow += ((proj.z - bias) <= d) ? 1.0 : 0.0;
     }
     shadow *= 0.25;
@@ -139,6 +139,8 @@ void main() {
     float spec = pow(max(dot(N, H), 0.0), specPow) * 0.08 * step(0.0, NdotL);
 
     float viewDepth = max(-(ubo.view * vec4(inWorldPos, 1.0)).z, 0.0);
+    vec2 baseUVDx = dFdx(inUV);
+    vec2 baseUVDy = dFdy(inUV);
     float shadow = sampleShadow(inWorldPos, N, L, viewDepth);
 
     vec3 albedo = inColor;
@@ -146,8 +148,8 @@ void main() {
 
     if (isRock) {
         float rockLayer = (inObjType == 5u) ? 4.0 : 1.0;
-        vec4 texAlb = texture(uMaterialAlbedo, vec3(inUV * 1.4, rockLayer));
-        vec4 texNorm = texture(uMaterialNormalORM, vec3(inUV * 1.4, rockLayer));
+        vec4 texAlb = textureGrad(uMaterialAlbedo, vec3(inUV * 1.4, rockLayer), baseUVDx * 1.4, baseUVDy * 1.4);
+        vec4 texNorm = textureGrad(uMaterialNormalORM, vec3(inUV * 1.4, rockLayer), baseUVDx * 1.4, baseUVDy * 1.4);
         float rockMacro = noise3D(inWorldPos * 0.75);
         float lichen = smoothstep(0.62, 0.85, texAlb.a) * smoothstep(0.35, 0.75, N.y);
         albedo = mix(albedo, texAlb.rgb * 1.15, 0.58) * mix(0.75, 1.25, rockMacro);
@@ -156,8 +158,8 @@ void main() {
         vec2 txy = texNorm.xy * 2.0 - 1.0;
         N = normalize(N + vec3(txy.x, 0.0, txy.y) * 0.42);
     } else if (isBark) {
-        vec4 texAlb = texture(uMaterialAlbedo, vec3(inUV * vec2(1.0, 1.5), 15.0));
-        vec4 texNorm = texture(uMaterialNormalORM, vec3(inUV * vec2(1.0, 1.5), 15.0));
+        vec4 texAlb = textureGrad(uMaterialAlbedo, vec3(inUV * vec2(1.0, 1.5), 15.0), baseUVDx * vec2(1.0, 1.5), baseUVDy * vec2(1.0, 1.5));
+        vec4 texNorm = textureGrad(uMaterialNormalORM, vec3(inUV * vec2(1.0, 1.5), 15.0), baseUVDx * vec2(1.0, 1.5), baseUVDy * vec2(1.0, 1.5));
         albedo = mix(albedo, texAlb.rgb * 1.2, 0.65);
         foliageAO = texNorm.w;
         vec2 txy = texNorm.xy * 2.0 - 1.0;
@@ -171,8 +173,8 @@ void main() {
         N = normalize(N + vec3(cos(ang), 0.0, sin(ang)) * ((rib - 0.5) * 0.45));
     } else {
         float leafLayer = (inObjType == 0u) ? 10.0 : ((inObjType == 8u || inObjType == 9u) ? 14.0 : 0.0);
-        vec4 texAlb = texture(uMaterialAlbedo, vec3(inUV * 1.8, leafLayer));
-        vec4 texNorm = texture(uMaterialNormalORM, vec3(inUV * 1.8, leafLayer));
+        vec4 texAlb = textureGrad(uMaterialAlbedo, vec3(inUV * 1.8, leafLayer), baseUVDx * 1.8, baseUVDy * 1.8);
+        vec4 texNorm = textureGrad(uMaterialNormalORM, vec3(inUV * 1.8, leafLayer), baseUVDx * 1.8, baseUVDy * 1.8);
         float cluster = noise3D(inLocalPos * 3.8 + vec3(0.0, inLocalPos.y * 1.2, 0.0));
         float crownAO = smoothstep(-0.2, 1.0, N.y) * 0.45 + 0.55;
         albedo *= mix(0.70, 1.32, cluster * 0.5 + texAlb.a * 0.5) * crownAO;
@@ -188,8 +190,8 @@ void main() {
     float sssMask = (isRock || isBark) ? 0.0 : 1.0;
     vec3 directLight = (sunRadiance * ((NdotL * 0.85 + wrapLight) / PI + sss * sssMask / PI) + sunRadiance * spec) * shadow;
 
-    vec3 skyZenithLUT  = texture(uSkyViewLUT, dirToSkyViewUV(vec3(0.0, 0.85, 0.1))).rgb;
-    vec3 skyHorizonLUT = texture(uSkyViewLUT, dirToSkyViewUV(normalize(vec3(D.x, 0.06, D.z)))).rgb;
+    vec3 skyZenithLUT  = textureLod(uSkyViewLUT, dirToSkyViewUV(vec3(0.0, 0.85, 0.1)), 0.0).rgb;
+    vec3 skyHorizonLUT = textureLod(uSkyViewLUT, dirToSkyViewUV(normalize(vec3(D.x, 0.06, D.z))), 0.0).rgb;
     vec3 skyAmb = skyZenithLUT * 0.55 + ubo.skyColorZenith.rgb * ubo.skyColorZenith.a * 0.95 + vec3(0.015, 0.022, 0.038);
     vec3 groundAmb = skyHorizonLUT * 0.28 + ubo.skyColorHorizon.rgb * 0.25 * ubo.skyColorZenith.a + vec3(0.010, 0.012, 0.018);
     vec3 ambient = mix(groundAmb, skyAmb, N.y * 0.5 + 0.5) * iblStrength * foliageAO;
@@ -206,7 +208,7 @@ void main() {
     float fogFactor = clamp(distFog + valleyFog, 0.0, 1.0);
 
     vec3 fogDir = normalize(vec3(D.x, max(D.y, 0.015), D.z));
-    vec3 skyFog = texture(uSkyViewLUT, dirToSkyViewUV(fogDir)).rgb;
+    vec3 skyFog = textureLod(uSkyViewLUT, dirToSkyViewUV(fogDir), 0.0).rgb;
     float stormDim = smoothstep(0.60, 0.98, clamp(ubo.weatherParams.x, 0.0, 1.0));
     vec3 stormTint = mix(vec3(0.06, 0.07, 0.09), vec3(0.28, 0.30, 0.34), ubo.sunColor.a);
     vec3 fogColor = mix(skyFog, stormTint, stormDim * 0.65);

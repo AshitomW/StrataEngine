@@ -34,22 +34,22 @@ void main() {
     vec2 srcTexel = 1.0 / vec2(textureSize(uSrcTex, 0));
 
     // 13-tap Call of Duty downsample kernel
-    vec3 a = texture(uSrcTex, uv + vec2(-2.0,  2.0) * srcTexel).rgb;
-    vec3 b = texture(uSrcTex, uv + vec2( 0.0,  2.0) * srcTexel).rgb;
-    vec3 c = texture(uSrcTex, uv + vec2( 2.0,  2.0) * srcTexel).rgb;
+    vec3 a = textureLod(uSrcTex, uv + vec2(-2.0,  2.0) * srcTexel, 0.0).rgb;
+    vec3 b = textureLod(uSrcTex, uv + vec2( 0.0,  2.0) * srcTexel, 0.0).rgb;
+    vec3 c = textureLod(uSrcTex, uv + vec2( 2.0,  2.0) * srcTexel, 0.0).rgb;
 
-    vec3 d = texture(uSrcTex, uv + vec2(-2.0,  0.0) * srcTexel).rgb;
-    vec3 e = texture(uSrcTex, uv).rgb;
-    vec3 f = texture(uSrcTex, uv + vec2( 2.0,  0.0) * srcTexel).rgb;
+    vec3 d = textureLod(uSrcTex, uv + vec2(-2.0,  0.0) * srcTexel, 0.0).rgb;
+    vec3 e = textureLod(uSrcTex, uv, 0.0).rgb;
+    vec3 f = textureLod(uSrcTex, uv + vec2( 2.0,  0.0) * srcTexel, 0.0).rgb;
 
-    vec3 g = texture(uSrcTex, uv + vec2(-2.0, -2.0) * srcTexel).rgb;
-    vec3 h = texture(uSrcTex, uv + vec2( 0.0, -2.0) * srcTexel).rgb;
-    vec3 i = texture(uSrcTex, uv + vec2( 2.0, -2.0) * srcTexel).rgb;
+    vec3 g = textureLod(uSrcTex, uv + vec2(-2.0, -2.0) * srcTexel, 0.0).rgb;
+    vec3 h = textureLod(uSrcTex, uv + vec2( 0.0, -2.0) * srcTexel, 0.0).rgb;
+    vec3 i = textureLod(uSrcTex, uv + vec2( 2.0, -2.0) * srcTexel, 0.0).rgb;
 
-    vec3 j = texture(uSrcTex, uv + vec2(-1.0,  1.0) * srcTexel).rgb;
-    vec3 k = texture(uSrcTex, uv + vec2( 1.0,  1.0) * srcTexel).rgb;
-    vec3 l = texture(uSrcTex, uv + vec2(-1.0, -1.0) * srcTexel).rgb;
-    vec3 m = texture(uSrcTex, uv + vec2( 1.0, -1.0) * srcTexel).rgb;
+    vec3 j = textureLod(uSrcTex, uv + vec2(-1.0,  1.0) * srcTexel, 0.0).rgb;
+    vec3 k = textureLod(uSrcTex, uv + vec2( 1.0,  1.0) * srcTexel, 0.0).rgb;
+    vec3 l = textureLod(uSrcTex, uv + vec2(-1.0, -1.0) * srcTexel, 0.0).rgb;
+    vec3 m = textureLod(uSrcTex, uv + vec2( 1.0, -1.0) * srcTexel, 0.0).rgb;
 
     vec3 result;
     if (pc.params.z > 0.5) {

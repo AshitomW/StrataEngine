@@ -31,6 +31,10 @@ public:
 
 private:
     void initWindow();
+    void tickFrame();
+#ifdef __EMSCRIPTEN__
+    static void emscriptenMainLoop(void* userData);
+#endif
 
     static void framebufferResizeCallback(GLFWwindow* window, int width, int height);
     static void cursorPosCallback(GLFWwindow* window, double xpos, double ypos);
@@ -57,4 +61,6 @@ private:
     float m_fpsTimer = 0.0f;
     int m_frameCount = 0;
     float m_currentFPS = 0.0f;
+    int m_lastFbWidth = 0;
+    int m_lastFbHeight = 0;
 };
