@@ -61,7 +61,7 @@ void FrameGenSystem::createResources() {
         rhi::TextureDesc ld{};
         ld.width = std::max(1u, m_width / div);
         ld.height = std::max(1u, m_height / div);
-        ld.format = rhi::Format::R16F;
+        ld.format = rhi::Format::RGBA16F;
         ld.usage = rhi::TextureUsage::Sampled | rhi::TextureUsage::Storage;
         m_lumaPrev[i] = m_device.createTexture(ld);
         m_lumaCurr[i] = m_device.createTexture(ld);
@@ -70,7 +70,7 @@ void FrameGenSystem::createResources() {
         rhi::TextureDesc fd{};
         fd.width = std::max(1u, m_width / flowDiv);
         fd.height = std::max(1u, m_height / flowDiv);
-        fd.format = rhi::Format::RG16F;
+        fd.format = rhi::Format::RGBA16F;
         fd.usage = rhi::TextureUsage::Sampled | rhi::TextureUsage::Storage;
         m_flowLevels[i] = m_device.createTexture(fd);
     }

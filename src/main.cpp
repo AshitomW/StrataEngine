@@ -5,7 +5,9 @@
 
 int main(int argc, char** argv) {
     try {
-#ifdef TERRAIN_ENABLE_METAL
+#ifdef TERRAIN_ENABLE_WEBGPU
+        rhi::BackendType backend = rhi::BackendType::WebGPU;
+#elif defined(TERRAIN_ENABLE_METAL)
         rhi::BackendType backend = rhi::BackendType::Metal;
 #else
         rhi::BackendType backend = rhi::BackendType::Vulkan;
@@ -25,8 +27,10 @@ int main(int argc, char** argv) {
                     backend = rhi::BackendType::Metal;
                 } else if (val == "vulkan") {
                     backend = rhi::BackendType::Vulkan;
+                } else if (val == "webgpu") {
+                    backend = rhi::BackendType::WebGPU;
                 } else {
-                    std::cerr << "Unknown backend: " << val << " (expected 'metal' or 'vulkan')\n";
+                    std::cerr << "Unknown backend: " << val << " (expected 'metal', 'vulkan', or 'webgpu')\n";
                     return 1;
                 }
             } else if (arg == "--smoke-test") {

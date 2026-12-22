@@ -1,0 +1,134 @@
+name: Build & Release WebAssembly (WebGPU)
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages-${{ github.ref }}"
+  cancel-in-progress: false
+
+jobs:
+  build-wasm:
+    name: Build WASM + WebGPU
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build python3 libglm-dev zip tar curl
+
+      - name: Install glslc (shaderc)
+        run: |
+          if ! command -v glslc >/dev/null 2>&1; then
+            sudo apt-get install -y --no-install-recommends glslc || {
+              curl -fsSL https://storage.googleapis.com/shaderc/artifacts/prod/graphics_shader_compiler/shaderc/linux/continuous_gcc_release/472/20240507-170441/install.tgz -o /tmp/shaderc.tgz
+              sudo tar -xzf /tmp/shaderc.tgz -C /usr/local --strip-components=1
+              rm -f /tmp/shaderc.tgz
+            }
+          fi
+          glslc --version
+
+      - name: Setup Emscripten SDK
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: latest
+          actions-cache-folder: emsdk-cache
+
+      - name: Cache naga-cli
+        id: cache-naga
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/naga
+            ~/.cargo/registry
+          key: ${{ runner.os }}-naga-cli-30.0.2
+
+      - name: Install naga-cli (SPIR-V -> WGSL)
+        if: steps.cache-naga.outputs.cache-hit != 'true'
+        run: |
+          cargo install naga-cli --version 30.0.2 --locked
+
+      - name: Verify toolchain
+        run: |
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          emcc --version
+          naga --version
+          glslc --version
+
+      - name: Configure & Build (Emscripten + WebGPU)
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          emcmake cmake -B build-web -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-web -j
+
+      - name: Stage dist bundle & release archives
+        run: |
+          mkdir -p dist
+          cp build-web/index.html build-web/strata.js build-web/strata.wasm build-web/strata.data dist/
+          ls -lh dist/
+          (cd dist && zip -r ../strata-web-wasm.zip .)
+          tar -czf strata-web-wasm.tar.gz -C dist .
+
+      - name: Upload WASM build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: strata-web-wasm
+          path: |
+            strata-web-wasm.zip
+            strata-web-wasm.tar.gz
+          retention-days: 30
+
+      - name: Upload GitHub Pages artifact
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy-pages:
+    name: Deploy to GitHub Pages
+    needs: build-wasm
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  release:
+    name: Publish GitHub Release
+    needs: build-wasm
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download WASM archives
+        uses: actions/download-artifact@v4
+        with:
+          name: strata-web-wasm
+          path: release-assets
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-assets/strata-web-wasm.zip
+            release-assets/strata-web-wasm.tar.gz
+

@@ -10,7 +10,8 @@ namespace rhi {
 
 enum class BackendType {
     Vulkan,
-    Metal
+    Metal,
+    WebGPU
 };
 
 enum class Format {

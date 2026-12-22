@@ -1,6 +1,10 @@
 #include "app/Application.hpp"
 #include "imgui.h"
 #include <GLFW/glfw3.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten/emscripten.h>
+#include <emscripten/html5.h>
+#endif
 #include <chrono>
 #include <iostream>
 #include <iomanip>
@@ -17,12 +21,21 @@ Application::Application(int width, int height, const char* title, rhi::BackendT
     glfwSetWindowTitle(m_window, fullTitle.c_str());
 
     m_camera = std::make_unique<Camera>(glm::vec3(0.0f, 65.0f, 120.0f));
+#ifdef __EMSCRIPTEN__
+    // Browser requires a user gesture for Pointer Lock and benefits from leaner initial VRAM
+    m_camera->setMouseCaptured(false);
+    m_config.materialResolution = 512;
+    m_config.viewRadius = 3;
+    m_config.frameGenEnabled = false;
+#else
     m_camera->setMouseCaptured(true);
+#endif
 
     m_chunkManager = std::make_unique<ChunkManager>(*m_device, m_config.viewRadius);
 
     m_renderer = std::make_unique<Renderer>(*m_device, m_window, extraPluginDir);
     m_camera->setAspectRatio(m_renderer->getAspectRatio());
+    glfwGetFramebufferSize(m_window, &m_lastFbWidth, &m_lastFbHeight);
 
     m_chunkManager->regenerateAll(*m_device, m_config);
 }
@@ -57,10 +70,12 @@ void Application::initWindow() {
 
     glfwSetWindowUserPointer(m_window, this);
 
+#ifndef __EMSCRIPTEN__
     glfwSetInputMode(m_window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
     if (glfwRawMouseMotionSupported()) {
         glfwSetInputMode(m_window, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
     }
+#endif
 
     glfwSetFramebufferSizeCallback(m_window, framebufferResizeCallback);
     glfwSetCursorPosCallback(m_window, cursorPosCallback);
@@ -228,8 +243,7 @@ void Application::keyCallback(GLFWwindow* window, int key, int, int action, int)
         app->m_config.playerMode = !app->m_config.playerMode;
         app->m_camera->setMode(
             app->m_config.playerMode ? CameraMode::Player : CameraMode::FreeFly,
-            app->m_config,
-            app->m_renderer->getStructureRenderer()
+            app->m_config
         );
     }
 
@@ -238,58 +252,86 @@ void Application::keyCallback(GLFWwindow* window, int key, int, int action, int)
     }
 }
 
+void Application::tickFrame() {
+    float currentTime = static_cast<float>(glfwGetTime());
+    float deltaTime = currentTime - m_lastFrameTime;
+    if (deltaTime < 0.0f) deltaTime = 0.0f;
+    if (deltaTime > 0.1f) deltaTime = 0.1f;
+    m_lastFrameTime = currentTime;
+
+    m_config.advanceTime(deltaTime);
+
+    m_fpsTimer += deltaTime;
+    m_frameCount++;
+    if (m_fpsTimer >= 1.0f) {
+        m_currentFPS = static_cast<float>(m_frameCount) / m_fpsTimer;
+        m_frameCount = 0;
+        m_fpsTimer = 0.0f;
+    }
+
+    glfwPollEvents();
+
+    int fbW = 0, fbH = 0;
+    glfwGetFramebufferSize(m_window, &fbW, &fbH);
+    if (fbW > 0 && fbH > 0 && (fbW != m_lastFbWidth || fbH != m_lastFbHeight)) {
+        m_lastFbWidth = fbW;
+        m_lastFbHeight = fbH;
+        m_device->onResize(m_window);
+        m_camera->setAspectRatio(m_renderer->getAspectRatio());
+    }
+
+    CameraMode desiredMode = m_config.playerMode ? CameraMode::Player : CameraMode::FreeFly;
+    if (m_camera->getMode() != desiredMode) {
+        m_camera->setMode(desiredMode, m_config);
+    }
+    if (m_hudInfo.snapRequested) {
+        m_hudInfo.snapRequested = false;
+        m_camera->snapToGround(m_config);
+    }
+
+    if (m_camera->getMode() == CameraMode::Player) {
+        m_camera->updatePlayer(deltaTime, m_window, m_config, m_renderer->getFoliageRenderer());
+    } else {
+        m_camera->update(deltaTime, m_window);
+    }
+    m_chunkManager->updateCoordsAndLOD(m_camera->getPosition(), m_config);
+
+    m_hudInfo.fps = m_currentFPS;
+    m_hudInfo.activeChunks = m_chunkManager->getChunkCount();
+    m_hudInfo.mouseCaptured = m_camera->isMouseCaptured();
+    m_hudInfo.playerState = m_camera->getPlayerState();
+
+    m_renderer->renderFrame(
+        m_window,
+        *m_camera,
+        *m_chunkManager,
+        m_config,
+        m_hudInfo,
+        currentTime
+    );
+}
+
+#ifdef __EMSCRIPTEN__
+void Application::emscriptenMainLoop(void* userData) {
+    auto* app = static_cast<Application*>(userData);
+    if (app) {
+        app->tickFrame();
+    }
+}
+#endif
+
 void Application::run() {
     m_lastFrameTime = static_cast<float>(glfwGetTime());
 
+#ifdef __EMSCRIPTEN__
+    emscripten_set_main_loop_arg(&Application::emscriptenMainLoop, this, 0, true);
+#else
     while (!glfwWindowShouldClose(m_window)) {
-        float currentTime = static_cast<float>(glfwGetTime());
-        float deltaTime = currentTime - m_lastFrameTime;
-        m_lastFrameTime = currentTime;
-
-        m_config.advanceTime(deltaTime);
-
-        m_fpsTimer += deltaTime;
-        m_frameCount++;
-        if (m_fpsTimer >= 1.0f) {
-            m_currentFPS = static_cast<float>(m_frameCount) / m_fpsTimer;
-            m_frameCount = 0;
-            m_fpsTimer = 0.0f;
-        }
-
-        glfwPollEvents();
-
-        CameraMode desiredMode = m_config.playerMode ? CameraMode::Player : CameraMode::FreeFly;
-        if (m_camera->getMode() != desiredMode) {
-            m_camera->setMode(desiredMode, m_config, m_renderer->getStructureRenderer());
-        }
-        if (m_hudInfo.snapRequested) {
-            m_hudInfo.snapRequested = false;
-            m_camera->snapToGround(m_config, m_renderer->getStructureRenderer());
-        }
-
-        if (m_camera->getMode() == CameraMode::Player) {
-            m_camera->updatePlayer(deltaTime, m_window, m_config, m_renderer->getStructureRenderer(), m_renderer->getFoliageRenderer());
-        } else {
-            m_camera->update(deltaTime, m_window);
-        }
-        m_chunkManager->updateCoordsAndLOD(m_camera->getPosition(), m_config);
-
-        m_hudInfo.fps = m_currentFPS;
-        m_hudInfo.activeChunks = m_chunkManager->getChunkCount();
-        m_hudInfo.mouseCaptured = m_camera->isMouseCaptured();
-        m_hudInfo.playerState = m_camera->getPlayerState();
-
-        m_renderer->renderFrame(
-            m_window,
-            *m_camera,
-            *m_chunkManager,
-            m_config,
-            m_hudInfo,
-            currentTime
-        );
+        tickFrame();
     }
 
     m_device->waitIdle();
+#endif
 }
 
 int Application::runSmokeTest(int numFrames) {
@@ -298,7 +340,7 @@ int Application::runSmokeTest(int numFrames) {
     int rendered = 0;
     m_renderer->setSmokeTestMode(true);
     if (m_config.playerMode) {
-        m_camera->setMode(CameraMode::Player, m_config, m_renderer->getStructureRenderer());
+        m_camera->setMode(CameraMode::Player, m_config);
     }
 
     for (int i = 0; i < numFrames + 3 && rendered < numFrames; ++i) {
@@ -310,7 +352,7 @@ int Application::runSmokeTest(int numFrames) {
 
         m_config.advanceTime(0.016f);
         if (m_config.playerMode) {
-            m_camera->updatePlayer(0.016f, m_window, m_config, m_renderer->getStructureRenderer(), m_renderer->getFoliageRenderer());
+            m_camera->updatePlayer(0.016f, m_window, m_config, m_renderer->getFoliageRenderer());
         }
         m_chunkManager->updateCoordsAndLOD(m_camera->getPosition(), m_config);
         m_hudInfo.fps = 60.0f;

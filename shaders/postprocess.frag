@@ -98,13 +98,13 @@ void main() {
         sampleUV = clamp(sampleUV, vec2(0.002), vec2(0.998));
     }
 
-    vec3 hdr = texture(uHdrColor, sampleUV).rgb;
-    vec3 bloom = texture(uBloomTex, sampleUV).rgb;
-    float depth = texture(uSceneDepth, sampleUV).r;
-    float ao = (depth < 0.9999) ? mix(1.0, texture(uAoTex, sampleUV).r, clamp(ubo.shadowParams.z, 0.0, 1.0)) : 1.0;
-    vec3 godRays = texture(uGodRaysTex, sampleUV).rgb * max(ubo.tracingParams.y, 0.0);
-    float rtShadow = texture(uRTShadowTex, sampleUV).r;
-    vec3 rtGI = texture(uRTGITex, sampleUV).rgb;
+    vec3 hdr = textureLod(uHdrColor, sampleUV, 0.0).rgb;
+    vec3 bloom = textureLod(uBloomTex, sampleUV, 0.0).rgb;
+    float depth = textureLod(uSceneDepth, sampleUV, 0.0).r;
+    float ao = (depth < 0.9999) ? mix(1.0, textureLod(uAoTex, sampleUV, 0.0).r, clamp(ubo.shadowParams.z, 0.0, 1.0)) : 1.0;
+    vec3 godRays = textureLod(uGodRaysTex, sampleUV, 0.0).rgb * max(ubo.tracingParams.y, 0.0);
+    float rtShadow = textureLod(uRTShadowTex, sampleUV, 0.0).r;
+    vec3 rtGI = textureLod(uRTGITex, sampleUV, 0.0).rgb;
 
     if (depth < 0.9999 && !underwater) {
         vec2 ndcS = sampleUV * 2.0 - 1.0;
@@ -148,10 +148,10 @@ void main() {
     // Optional 5-tap Contrast-Adaptive Sharpening (CAS)
     if (ubo.tracingParams.w > 0.5 && depth < 0.9999 && !underwater) {
         vec2 texel = 1.0 / vec2(textureSize(uHdrColor, 0));
-        vec3 n = texture(uHdrColor, sampleUV + vec2(0.0, texel.y)).rgb * exposure;
-        vec3 s = texture(uHdrColor, sampleUV - vec2(0.0, texel.y)).rgb * exposure;
-        vec3 e = texture(uHdrColor, sampleUV + vec2(texel.x, 0.0)).rgb * exposure;
-        vec3 w = texture(uHdrColor, sampleUV - vec2(texel.x, 0.0)).rgb * exposure;
+        vec3 n = textureLod(uHdrColor, sampleUV + vec2(0.0, texel.y), 0.0).rgb * exposure;
+        vec3 s = textureLod(uHdrColor, sampleUV - vec2(0.0, texel.y), 0.0).rgb * exposure;
+        vec3 e = textureLod(uHdrColor, sampleUV + vec2(texel.x, 0.0), 0.0).rgb * exposure;
+        vec3 w = textureLod(uHdrColor, sampleUV - vec2(texel.x, 0.0), 0.0).rgb * exposure;
         const vec3 lumW = vec3(0.299, 0.587, 0.114);
         float lC = dot(color, lumW);
         float lMin = min(lC, min(min(dot(n, lumW), dot(s, lumW)), min(dot(e, lumW), dot(w, lumW))));

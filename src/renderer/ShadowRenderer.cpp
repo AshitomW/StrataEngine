@@ -68,21 +68,6 @@ ShadowRenderer::ShadowRenderer(rhi::RHIDevice& device) {
     fDesc.pushConstantSize = sizeof(ShadowPushConstants);
     fDesc.pushConstantStages = rhi::ShaderStage::Vertex;
     m_foliageShadowPipeline = device.createGraphicsPipeline(fDesc);
-
-    rhi::GraphicsPipelineDesc sDesc = fDesc;
-    sDesc.vertexShader = "shadow_structure.vert";
-    sDesc.vertexBindings = {
-        {0, sizeof(StructureVertex), rhi::VertexInputRate::Vertex},
-        {1, sizeof(StructureInstance), rhi::VertexInputRate::Instance}
-    };
-    sDesc.vertexAttributes = {
-        {0, 0, rhi::Format::RGB32F, static_cast<uint32_t>(offsetof(StructureVertex, pos))},
-        {1, 0, rhi::Format::RGB32F, static_cast<uint32_t>(offsetof(StructureVertex, normal))},
-        {2, 0, rhi::Format::RGB32F, static_cast<uint32_t>(offsetof(StructureVertex, color))},
-        {3, 1, rhi::Format::RGBA32F, static_cast<uint32_t>(offsetof(StructureInstance, posScale))},
-        {4, 1, rhi::Format::RGBA32F, static_cast<uint32_t>(offsetof(StructureInstance, params))}
-    };
-    m_structureShadowPipeline = device.createGraphicsPipeline(sDesc);
 }
 
 void ShadowRenderer::updateCascades(const Camera& camera, const glm::vec3& lightDir) {
@@ -159,7 +144,6 @@ void ShadowRenderer::renderShadows(
     const rhi::RHIBuffer& globalUBO,
     ChunkManager& chunkManager,
     FoliageRenderer& foliageRenderer,
-    StructureRenderer* structureRenderer,
     uint32_t frameIndex,
     const TerrainConfig& config
 ) {
@@ -190,11 +174,6 @@ void ShadowRenderer::renderShadows(
             cmd.bindGraphicsPipeline(*m_foliageShadowPipeline);
             cmd.bindUniformBuffer(0, globalUBO);
             foliageRenderer.recordShadowCommands(cmd, frameIndex, c);
-        }
-        if (structureRenderer && config.showStructures && !config.wireframe && c < 3) {
-            cmd.bindGraphicsPipeline(*m_structureShadowPipeline);
-            cmd.bindUniformBuffer(0, globalUBO);
-            structureRenderer->recordShadowCommands(cmd, frameIndex, c);
         }
     }
 

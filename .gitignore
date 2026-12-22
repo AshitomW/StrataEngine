@@ -1,5 +1,7 @@
 # Build directory
 build/
+build-web/
+dist/
 bin/
 out/
 
@@ -13,6 +15,12 @@ out/
 # Compiled binary assets if generated outside build
 shaders/*.spv
 shaders/*.metal
+shaders/*.wgsl
+shaders/*.wgsl.map
+
+# Release archives
+strata-web-wasm.zip
+strata-web-wasm.tar.gz
 
 # ImGui runtime layout
 imgui.ini

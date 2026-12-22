@@ -38,6 +38,7 @@ private:
     std::unique_ptr<rhi::RHITexture> m_aoRaw;
     std::unique_ptr<rhi::RHITexture> m_aoBlur;
     std::unique_ptr<rhi::RHISampler> m_sampler;
+    std::unique_ptr<rhi::RHISampler> m_pointSampler;
     std::unique_ptr<rhi::RHIPipeline> m_gtaoPipeline;
     std::unique_ptr<rhi::RHIPipeline> m_blurPipeline;
 };

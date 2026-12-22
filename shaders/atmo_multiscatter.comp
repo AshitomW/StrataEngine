@@ -92,7 +92,7 @@ void main() {
             vec3 extinct = scatter + vec3(MIE_ABSORB * mDens) + OZONE_ABSORB * oDens;
 
             vec3 stepTrans = exp(-extinct * stepLen);
-            vec3 sunTrans = texture(uTransmittanceLUT, transmittanceUV(r, dot(p / r, sunDir))).rgb;
+            vec3 sunTrans = textureLod(uTransmittanceLUT, transmittanceUV(r, dot(p / r, sunDir)), 0.0).rgb;
 
             float gDummy;
             bool sunOccluded = hitSphere(p, sunDir, R_PLANET, gDummy);
@@ -108,7 +108,7 @@ void main() {
             vec3 pHit = ro + rd * tPlanet;
             float rHit = length(pHit);
             vec3 up = pHit / rHit;
-            vec3 sunTrans = texture(uTransmittanceLUT, transmittanceUV(rHit, dot(up, sunDir))).rgb;
+            vec3 sunTrans = textureLod(uTransmittanceLUT, transmittanceUV(rHit, dot(up, sunDir)), 0.0).rgb;
             L += throughput * sunTrans * max(dot(up, sunDir), 0.0) * 0.25 / PI;
         }
 

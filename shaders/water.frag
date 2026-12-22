@@ -100,7 +100,7 @@ float sampleWaterCascade(int cascade, vec3 worldPos) {
     float shadow = 0.0;
     for (int i = 0; i < 8; ++i) {
         vec2 suv = atlasUV + (rot * poisson[i]) * texel * spread;
-        float d = texture(uShadowAtlas, suv).r;
+        float d = textureLod(uShadowAtlas, suv, 0.0).r;
         shadow += ((proj.z - bias) <= d) ? 1.0 : 0.0;
     }
     return shadow * 0.125;
@@ -160,7 +160,7 @@ vec3 traceSSR(vec3 worldPos, vec3 reflDir, out float hitConfidence) {
         if (uv.x < 0.002 || uv.x > 0.998 || uv.y < 0.002 || uv.y > 0.998) break;
         if (ndc.z < 0.0 || ndc.z >= 1.0) break;
 
-        float sceneD = texture(uOpaqueDepth, uv).r;
+        float sceneD = textureLod(uOpaqueDepth, uv, 0.0).r;
         if (sceneD < 0.9999) {
             vec3 sceneP = reconstructWorldPos(uv, sceneD);
             float rayCamDist = length(p - ubo.cameraPos.xyz);
@@ -188,7 +188,7 @@ vec3 traceSSR(vec3 worldPos, vec3 reflDir, out float hitConfidence) {
         if (clip.w <= 0.001) break;
         vec2 uv = (clip.xy / clip.w) * 0.5 + 0.5;
         if (uv.x < 0.002 || uv.x > 0.998 || uv.y < 0.002 || uv.y > 0.998) break;
-        float sceneD = texture(uOpaqueDepth, uv).r;
+        float sceneD = textureLod(uOpaqueDepth, uv, 0.0).r;
         vec3 sceneP = reconstructWorldPos(uv, sceneD);
         float rayCamDist = length(p - ubo.cameraPos.xyz);
         float sceneCamDist = length(sceneP - ubo.cameraPos.xyz);
@@ -203,7 +203,7 @@ vec3 traceSSR(vec3 worldPos, vec3 reflDir, out float hitConfidence) {
     vec2 edge = smoothstep(vec2(0.0), vec2(0.08), hitUV) * (1.0 - smoothstep(vec2(0.92), vec2(1.0), hitUV));
     float distFade = 1.0 - smoothstep(maxDist * 0.65, maxDist, hi);
     hitConfidence = clamp(edge.x * edge.y * distFade, 0.0, 1.0);
-    return texture(uOpaqueColor, hitUV).rgb;
+    return textureLod(uOpaqueColor, hitUV, 0.0).rgb;
 }
 
 void main() {
@@ -220,9 +220,9 @@ void main() {
     vec2 uv2 = inUndisplacedPos.xz / 23.0 + vec2(0.37, 0.71);
     vec2 uv3 = inUndisplacedPos.xz / 6.5 + vec2(time * 0.03 * waveSpeed, -time * 0.02 * waveSpeed);
 
-    vec3 n1 = texture(uWaveNormalSlope, uv1).xyz;
-    vec3 n2 = texture(uWaveNormalSlope, uv2).xyz;
-    vec3 n3 = texture(uWaveNormalSlope, uv3).xyz;
+    vec3 n1 = textureLod(uWaveNormalSlope, uv1, 0.0).xyz;
+    vec3 n2 = textureLod(uWaveNormalSlope, uv2, 0.0).xyz;
+    vec3 n3 = textureLod(uWaveNormalSlope, uv3, 0.0).xyz;
 
     float nearDetail = 1.0 - smoothstep(40.0, 320.0, dist);
     vec3 N = normalize(n1 * 0.60 + n2 * 0.30 + vec3(n3.x, 1.0, n3.z) * (0.08 * nearDetail));
@@ -232,20 +232,20 @@ void main() {
     if (all(greaterThan(ripUV, vec2(0.02))) && all(lessThan(ripUV, vec2(0.98)))) {
         float edgeMask = smoothstep(0.02, 0.15, ripUV.x) * smoothstep(0.98, 0.85, ripUV.x) *
                          smoothstep(0.02, 0.15, ripUV.y) * smoothstep(0.98, 0.85, ripUV.y);
-        vec4 rip = texture(uRipples, ripUV);
+        vec4 rip = textureLod(uRipples, ripUV, 0.0);
         N = normalize(N + vec3(-rip.z * 0.75 * edgeMask, 0.0, -rip.w * 0.75 * edgeMask));
     }
 
     // Exact seabed depth & refraction via copied opaque depth/color buffers
     vec2 screenUV = gl_FragCoord.xy / vec2(textureSize(uOpaqueColor, 0));
-    float sceneDepth = texture(uOpaqueDepth, screenUV).r;
+    float sceneDepth = textureLod(uOpaqueDepth, screenUV, 0.0).r;
     vec3 seabedPos = reconstructWorldPos(screenUV, sceneDepth);
     float waterDepth = (sceneDepth >= 0.9999) ? 80.0 : max(inWorldPos.y - seabedPos.y, 0.0);
 
     // Screen-space refraction offset scaled by depth and surface normal
     vec2 refractOffset = N.xz * clamp(waterDepth * 0.015, 0.0, 0.045);
     vec2 refrUV = clamp(screenUV + refractOffset, vec2(0.002), vec2(0.998));
-    float refrDepth = texture(uOpaqueDepth, refrUV).r;
+    float refrDepth = textureLod(uOpaqueDepth, refrUV, 0.0).r;
     vec3 refrSeabedPos = reconstructWorldPos(refrUV, refrDepth);
     float refrWaterDepth = (refrDepth >= 0.9999) ? 80.0 : max(inWorldPos.y - refrSeabedPos.y, 0.0);
 
@@ -256,7 +256,7 @@ void main() {
         refrSeabedPos = seabedPos;
     }
 
-    vec3 refractedScene = texture(uOpaqueColor, refrUV).rgb;
+    vec3 refractedScene = textureLod(uOpaqueColor, refrUV, 0.0).rgb;
 
     // Fresnel (Schlick)
     vec3 faceN = (dot(N, V) < 0.0) ? -N : N;
@@ -272,8 +272,8 @@ void main() {
     float sunIntensity = ubo.atmosphereParams.z;
     vec3 R = reflect(-V, faceN);
     vec3 reflDir = normalize(vec3(R.x, max(R.y, 0.01), R.z));
-    vec3 skyRefl = texture(uSkyViewLUT, dirToSkyViewUV(reflDir)).rgb;
-    vec4 rtRefl = texture(uRTWaterRefl, screenUV);
+    vec3 skyRefl = textureLod(uSkyViewLUT, dirToSkyViewUV(reflDir), 0.0).rgb;
+    vec4 rtRefl = textureLod(uRTWaterRefl, screenUV, 0.0);
     vec3 fallbackRefl = mix(skyRefl, rtRefl.rgb, rtRefl.a);
     float ssrConf = 0.0;
     vec3 ssrCol = traceSSR(inWorldPos, reflDir, ssrConf);
@@ -323,7 +323,7 @@ void main() {
     }
 
     // Shoreline foam & wave-crest whitecaps
-    float foamPattern = texture(uWaveDispFoam, inUndisplacedPos.xz * 0.18 + vec2(time * 0.04, -time * 0.03)).w;
+    float foamPattern = textureLod(uWaveDispFoam, inUndisplacedPos.xz * 0.18 + vec2(time * 0.04, -time * 0.03), 0.0).w;
     float shoreFoam = smoothstep(0.65, 0.04, refrWaterDepth) * smoothstep(0.20, 0.75, foamPattern + 0.25) * 0.75;
     float crestFoam = smoothstep(0.55, 0.92, inFoamFactor) * smoothstep(0.25, 0.80, foamPattern + 0.15) * 0.65;
     float totalFoam = clamp(shoreFoam + crestFoam, 0.0, 0.85);
@@ -340,7 +340,7 @@ void main() {
 
     vec3 D = -V;
     vec3 fogDir = normalize(vec3(D.x, max(D.y, 0.015), D.z));
-    vec3 skyFog = texture(uSkyViewLUT, dirToSkyViewUV(fogDir)).rgb;
+    vec3 skyFog = textureLod(uSkyViewLUT, dirToSkyViewUV(fogDir), 0.0).rgb;
     float stormDim = smoothstep(0.60, 0.98, clamp(ubo.weatherParams.x, 0.0, 1.0));
     vec3 stormTint = mix(vec3(0.06, 0.07, 0.09), vec3(0.28, 0.30, 0.34), ubo.sunColor.a);
     vec3 fogColor = mix(skyFog, stormTint, stormDim * 0.65);

@@ -303,14 +303,14 @@ void evaluateLayer(int layer, vec2 uv, out vec3 albedo, out float height, out fl
 }
 
 void main() {
-    ivec3 gid = ivec3(gl_GlobalInvocationID);
-    ivec3 dims = imageSize(outAlbedoHeight);
-    int layer = gid.z + pc.params.x;
-    if (gid.x >= dims.x || gid.y >= dims.y || layer >= dims.z) return;
+    ivec2 p = ivec2(int(gl_GlobalInvocationID.x), int(gl_GlobalInvocationID.y));
+    int layer = int(gl_GlobalInvocationID.z) + pc.params.x;
+    if (p.x >= pc.params.y || p.y >= pc.params.z || layer >= pc.params.w) return;
 
-    ivec3 outCoord = ivec3(gid.xy, layer);
-    vec2 uv = (vec2(gid.xy) + 0.5) / vec2(dims.xy);
-    vec2 eps = vec2(1.0) / vec2(dims.xy);
+    ivec3 outCoord = ivec3(p, layer);
+    vec2 dimsF = vec2(float(pc.params.y), float(pc.params.z));
+    vec2 uv = (vec2(p) + 0.5) / dimsF;
+    vec2 eps = vec2(1.0) / dimsF;
 
     vec3 albedo;
     float hC, rough, ao;

@@ -59,13 +59,12 @@ Renderer::Renderer(rhi::RHIDevice& device, GLFWwindow* window, const std::string
     m_materialLibrary = std::make_unique<MaterialLibrary>(device);
     m_gtaoRenderer = std::make_unique<GTAORenderer>(device);
     m_foliageRenderer = std::make_unique<FoliageRenderer>(device);
-    m_structureRenderer = std::make_unique<StructureRenderer>(device);
     m_precipitationRenderer = std::make_unique<PrecipitationRenderer>(device);
     m_weatherSystem = std::make_unique<WeatherSystem>();
     m_skyRenderer = std::make_unique<SkyRenderer>(device);
     m_volumetricRenderer = std::make_unique<VolumetricRenderer>(device, device.getSwapchainWidth(), device.getSwapchainHeight());
     m_waterRenderer = std::make_unique<WaterRenderer>(device);
-    m_rayTracingManager = std::make_unique<RayTracingManager>(device, device.getSwapchainWidth(), device.getSwapchainHeight(), *m_foliageRenderer, m_structureRenderer.get());
+    m_rayTracingManager = std::make_unique<RayTracingManager>(device, device.getSwapchainWidth(), device.getSwapchainHeight(), *m_foliageRenderer);
 
     rhi::TextureDesc fallbackDesc{};
     fallbackDesc.width = 1;
@@ -681,34 +680,6 @@ void Renderer::drawImGui(const Camera& camera, ChunkManager& chunkManager, Terra
             ImGui::Separator();
             ImGui::Checkbox("Show Foliage [E]", &config.showFoliage);
             ImGui::SliderFloat("Foliage Density [U/I]", &config.foliageDensity, 0.0f, EngineConstants::Environment::MAX_FOLIAGE_DENSITY, "%.2f");
-
-            ImGui::Separator();
-            ImGui::Checkbox("Show Procedural Structures", &config.showStructures);
-            if (config.showStructures) {
-                ImGui::SliderFloat("Structure Density", &config.structureDensity, 0.0f, 2.0f, "%.2f");
-                if (ImGui::TreeNode("Structure Categories (10)")) {
-                    static const char* catNames[STRUCT_CAT_COUNT] = {
-                        "1. Forests & Shrines",
-                        "2. Water Bodies (Docks/Waterfalls)",
-                        "3. Mountains (Towers/Beacons)",
-                        "4. Caves & Mine Tunnels",
-                        "5. Human Settlements (Villages/Towns)",
-                        "6. Infrastructure (Roads/Bridges/Rail/Pylons)",
-                        "7. Agriculture (Farms/Windmills/Paddies)",
-                        "8. Rock & Desert Arches/Hoodoos",
-                        "9. Wetlands (Stilt Shacks/Marshes)",
-                        "10. Ruins & Ancient Temples"
-                    };
-                    for (uint32_t c = 0; c < STRUCT_CAT_COUNT; ++c) {
-                        bool enabled = (config.structureCategoryMask & (1u << c)) != 0u;
-                        if (ImGui::Checkbox(catNames[c], &enabled)) {
-                            if (enabled) config.structureCategoryMask |= (1u << c);
-                            else config.structureCategoryMask &= ~(1u << c);
-                        }
-                    }
-                    ImGui::TreePop();
-                }
-            }
         }
 
         if (ImGui::CollapsingHeader("Tracing, Volumetrics & Optimization", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -835,12 +806,9 @@ bool Renderer::renderFrame(
     key.centerChunkZ = chunkManager.getCenterChunkZ();
     key.radius = chunkManager.getRadius();
     key.showFoliage = config.showFoliage;
-    key.showStructures = config.showStructures;
     key.presetType = config.presetType;
     key.waterHeight = config.waterHeight;
     key.foliageDensity = config.foliageDensity;
-    key.structureDensity = config.structureDensity;
-    key.structureCategoryMask = config.structureCategoryMask;
     key.amplitude = config.amplitude;
     key.frequency = config.frequency;
     key.warpStrength = config.warpStrength;
@@ -849,13 +817,8 @@ bool Renderer::renderFrame(
     if (!(key == m_lastFoliageKey)) {
         m_lastFoliageKey = key;
         const auto& origins = chunkManager.getChunkOrigins();
-        m_structureRenderer->updateInstances(origins, config);
-        StructureHintFn hintFn = [&](glm::vec2 xz) -> FoliageSiteHint {
-            return m_structureRenderer->queryFoliageHint(xz);
-        };
-        m_foliageRenderer->updateInstances(origins, config, hintFn);
+        m_foliageRenderer->updateInstances(origins, config);
     }
-    m_structureRenderer->ensureFrameBuffersUploaded(m_device, frameIndex);
     m_foliageRenderer->ensureFrameBuffersUploaded(m_device, frameIndex);
 
     m_device.beginImGuiFrame();
@@ -885,7 +848,7 @@ bool Renderer::renderFrame(
     chunkManager.recordDirtyChunkCompute(*cmd, config, static_cast<uint32_t>(std::max(1, config.chunkBudgetPerFrame)));
     if (m_rayTracingManager && m_rayTracingManager->isSupported() &&
         (config.rtShadowsEnabled || config.rtWaterReflectionsEnabled || config.rtGIEnabled)) {
-        m_rayTracingManager->updateAccelerationStructures(*cmd, chunkManager, *m_foliageRenderer, camera.getPosition(), m_structureRenderer.get());
+        m_rayTracingManager->updateAccelerationStructures(*cmd, chunkManager, *m_foliageRenderer, camera.getPosition());
     }
     cmd->endPassTimer();
 
@@ -905,7 +868,7 @@ bool Renderer::renderFrame(
     cmd->endPassTimer();
 
     cmd->beginPassTimer("ShadowsCSM");
-    m_shadowRenderer->renderShadows(*cmd, *m_uboBuffers[frameIndex], chunkManager, *m_foliageRenderer, m_structureRenderer.get(), frameIndex, config);
+    m_shadowRenderer->renderShadows(*cmd, *m_uboBuffers[frameIndex], chunkManager, *m_foliageRenderer, frameIndex, config);
     cmd->endPassTimer();
 
     cmd->beginPassTimer("OpaquePass");
@@ -956,9 +919,6 @@ bool Renderer::renderFrame(
 
     if (config.showFoliage && !config.wireframe) {
         m_foliageRenderer->recordRenderCommands(frame);
-    }
-    if (config.showStructures && !config.wireframe) {
-        m_structureRenderer->recordRenderCommands(frame);
     }
 
     // Draw sky last in opaque pass so hardware early-Z skips obscured terrain/foliage pixels
@@ -1103,7 +1063,7 @@ bool Renderer::renderFrame(
         ? m_gtaoRenderer->getAOTexture()
         : *m_whiteFallbackTex;
     cmd->bindTexture(2, aoSrc, *m_linearSampler);
-    cmd->bindTexture(3, *m_sceneDepth, *m_linearSampler);
+    cmd->bindTexture(3, *m_sceneDepth, *m_pointSampler);
     const rhi::RHITexture& godRaySrc = config.godRaysEnabled
         ? m_volumetricRenderer->getGodRaysTexture()
         : *m_blackFallbackTex;

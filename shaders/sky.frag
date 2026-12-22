@@ -99,7 +99,7 @@ void main() {
     float lightning = ubo.weatherParams2.z;
 
     vec3 skySampleDir = normalize(vec3(rayDir.x, max(rayDir.y, 0.015), rayDir.z));
-    vec3 skyColor = texture(uSkyViewLUT, dirToSkyViewUV(skySampleDir)).rgb;
+    vec3 skyColor = textureLod(uSkyViewLUT, dirToSkyViewUV(skySampleDir), 0.0).rgb;
 
     // Darken sky slightly under heavy storm overcast
     float stormDim = smoothstep(0.60, 0.98, coverage);
@@ -155,7 +155,7 @@ void main() {
             float dt = (tMax - tMin) / float(STEPS);
             float jitter = hash21(gl_FragCoord.xy + fract(time) * 100.0);
 
-            vec3 skyZenithSample = texture(uSkyViewLUT, dirToSkyViewUV(vec3(0.0, 0.9, 0.1))).rgb;
+            vec3 skyZenithSample = textureLod(uSkyViewLUT, dirToSkyViewUV(vec3(0.0, 0.9, 0.1)), 0.0).rgb;
             vec3 sunDir = normalize(ubo.sunDir.xyz);
             float cosTheta = dot(rayDir, sunDir);
             float phase = mix(hgPhase(cosTheta, 0.76), hgPhase(cosTheta, -0.25), 0.35);
@@ -187,7 +187,7 @@ void main() {
             }
 
             float horizonFade = smoothstep(0.015, 0.16, rayDir.y);
-            vec3 horizonFog = texture(uSkyViewLUT, dirToSkyViewUV(normalize(vec3(rayDir.x, 0.04, rayDir.z)))).rgb;
+            vec3 horizonFog = textureLod(uSkyViewLUT, dirToSkyViewUV(normalize(vec3(rayDir.x, 0.04, rayDir.z))), 0.0).rgb;
             vec3 blendedCloud = mix(horizonFog, cloudLight + skyColor * transmittance, horizonFade);
             skyColor = mix(skyColor, blendedCloud, horizonFade);
         }

@@ -6,7 +6,7 @@ layout(set = 0, binding = 0) uniform sampler2D uPrevLuma;
 layout(set = 0, binding = 1) uniform sampler2D uCurrLuma;
 layout(set = 0, binding = 2) uniform sampler2D uMotionVectors;
 layout(set = 0, binding = 3) uniform sampler2D uPrevFlow;
-layout(set = 0, binding = 4, rg16f) uniform writeonly image2D outFlow;
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D outFlow;
 
 layout(push_constant) uniform FlowPC {
     vec4 params; // x: level (0 = coarsest, >0 = refine), y: searchRadiusTexels

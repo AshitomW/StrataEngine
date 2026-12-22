@@ -6,7 +6,7 @@
 #if defined(_WIN32)
     #define NOMINMAX
     #include <windows.h>
-#else
+#elif !defined(__EMSCRIPTEN__)
     #include <dlfcn.h>
 #endif
 
@@ -18,6 +18,9 @@ namespace {
 void* openDynamicLib(const std::filesystem::path& p) {
 #if defined(_WIN32)
     return reinterpret_cast<void*>(LoadLibraryA(p.string().c_str()));
+#elif defined(__EMSCRIPTEN__)
+    (void)p;
+    return nullptr;
 #else
     return dlopen(p.c_str(), RTLD_NOW | RTLD_LOCAL);
 #endif
@@ -26,6 +29,9 @@ void* openDynamicLib(const std::filesystem::path& p) {
 void* lookupSymbol(void* handle, const char* name) {
 #if defined(_WIN32)
     return reinterpret_cast<void*>(GetProcAddress(reinterpret_cast<HMODULE>(handle), name));
+#elif defined(__EMSCRIPTEN__)
+    (void)handle; (void)name;
+    return nullptr;
 #else
     return dlsym(handle, name);
 #endif
@@ -35,6 +41,8 @@ void closeDynamicLib(void* handle) {
     if (!handle) return;
 #if defined(_WIN32)
     FreeLibrary(reinterpret_cast<HMODULE>(handle));
+#elif defined(__EMSCRIPTEN__)
+    (void)handle;
 #else
     dlclose(handle);
 #endif
@@ -66,6 +74,10 @@ PluginManager::~PluginManager() {
 }
 
 void PluginManager::scanAndLoad(const std::string& extraDir) {
+#if defined(__EMSCRIPTEN__)
+    (void)extraDir;
+    return;
+#else
     std::vector<std::filesystem::path> dirs = {
         "plugins",
         "build/plugins",
@@ -88,6 +100,7 @@ void PluginManager::scanAndLoad(const std::string& extraDir) {
             }
         }
     }
+#endif
 }
 
 bool PluginManager::loadPlugin(const std::filesystem::path& libraryPath) {
