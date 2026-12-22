@@ -23,6 +23,7 @@ public:
     uint32_t getSwapchainHeight() const override { return m_height; }
     float getAspectRatio() const override;
     double getLastGpuFrameTimeMs() const override;
+    std::vector<GpuPassTiming> getLastPassTimings() const override;
 
     void onResize(GLFWwindow* window) override;
     void waitIdle() override;
@@ -31,13 +32,19 @@ public:
     void uploadBuffer(RHIBuffer& dst, const void* data, size_t size) override;
 
     std::unique_ptr<RHITexture> createTexture(const TextureDesc& desc) override;
+    void uploadTexture(RHITexture& dst, const void* data, size_t size, uint32_t mipLevel = 0, uint32_t arrayLayer = 0) override;
     std::unique_ptr<RHISampler> createSampler(const SamplerDesc& desc) override;
 
     std::unique_ptr<RHIPipeline> createGraphicsPipeline(const GraphicsPipelineDesc& desc) override;
     std::unique_ptr<RHIPipeline> createComputePipeline(const ComputePipelineDesc& desc) override;
 
+    std::unique_ptr<RHIBottomLevelAS> createBLAS(const BLASDesc& desc) override;
+    std::unique_ptr<RHITopLevelAS> createTLAS(uint32_t maxInstances) override;
+
     RHICommandList* beginFrame(GLFWwindow* window, uint32_t& outFrameIndex) override;
     void endFrame(GLFWwindow* window) override;
+    RHICommandList* beginAuxiliaryPresent(GLFWwindow* window) override;
+    void endAuxiliaryPresent(GLFWwindow* window, double afterMinDurationSec = 0.0) override;
 
     void executeImmediateCompute(const std::function<void(RHICommandList&)>& fn) override;
 

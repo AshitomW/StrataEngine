@@ -8,6 +8,8 @@ layout(location = 4) in vec2 inUV;
 layout(location = 5) flat in uint inLOD;
 
 layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec2 outMotion;
+layout(location = 2) out float outReactive;
 
 layout(set = 0, binding = 0) uniform GlobalUBO {
     mat4 viewProj;
@@ -30,6 +32,11 @@ layout(set = 0, binding = 0) uniform GlobalUBO {
     vec4 weatherParams;
     vec4 weatherParams2;
     vec4 tracingParams;
+    vec4 materialParams;
+    mat4 prevViewProj;
+    mat4 unjitteredViewProj;
+    mat4 prevUnjitteredViewProj;
+    vec4 jitterParams;
 } ubo;
 
 layout(set = 2, binding = 0) uniform sampler2D uShadowAtlas;
@@ -105,8 +112,57 @@ float fbm(vec2 p, int octaves) {
     return sum;
 }
 
-// Stochastic non-repeating UV tiling (2-tap rotated blend with noise mask)
+// 3-tap Hex-Grid Stochastic Tiling with derivative-preserving textureGrad
+void sampleHexLayer(float layer, vec2 uv, out vec4 albedoH, out vec4 normORM) {
+    vec2 dx = dFdx(uv);
+    vec2 dy = dFdy(uv);
+
+    const float s = 1.7320508; // sqrt(3)
+    mat2 skew = mat2(1.0, -0.57735027, 0.0, 1.15470054);
+    vec2 p = skew * (uv * 0.55);
+    vec2 pi = floor(p);
+    vec2 pf = fract(p);
+
+    vec3 w;
+    vec2 v1 = pi;
+    vec2 v2, v3;
+    if (pf.x > pf.y) {
+        v2 = pi + vec2(1.0, 0.0);
+        v3 = pi + vec2(1.0, 1.0);
+        w = vec3(1.0 - pf.x, pf.x - pf.y, pf.y);
+    } else {
+        v2 = pi + vec2(0.0, 1.0);
+        v3 = pi + vec2(1.0, 1.0);
+        w = vec3(1.0 - pf.y, pf.y - pf.x, pf.x);
+    }
+
+    w = pow(max(w, vec3(0.0)), vec3(4.0));
+    w /= max(w.x + w.y + w.z, 1e-4);
+
+    vec2 off1 = hash22(v1 + layer * 13.7);
+    vec2 off2 = hash22(v2 + layer * 13.7);
+    vec2 off3 = hash22(v3 + layer * 13.7);
+
+    vec4 a1 = textureGrad(uMaterialAlbedo, vec3(uv + off1, layer), dx, dy);
+    vec4 a2 = textureGrad(uMaterialAlbedo, vec3(uv + off2, layer), dx, dy);
+    vec4 a3 = textureGrad(uMaterialAlbedo, vec3(uv + off3, layer), dx, dy);
+
+    vec4 n1 = textureGrad(uMaterialNormalORM, vec3(uv + off1, layer), dx, dy);
+    vec4 n2 = textureGrad(uMaterialNormalORM, vec3(uv + off2, layer), dx, dy);
+    vec4 n3 = textureGrad(uMaterialNormalORM, vec3(uv + off3, layer), dx, dy);
+
+    albedoH = a1 * w.x + a2 * w.y + a3 * w.z;
+    normORM = n1 * w.x + n2 * w.y + n3 * w.z;
+}
+
+// Legacy 2-tap Stochastic UV tiling fallback
 void sampleStochasticLayer(float layer, vec2 uv, out vec4 albedoH, out vec4 normORM) {
+    if (ubo.materialParams.z > 0.5) {
+        sampleHexLayer(layer, uv, albedoH, normORM);
+        return;
+    }
+    vec2 dx = dFdx(uv);
+    vec2 dy = dFdy(uv);
     vec2 cell = floor(uv * 0.5);
     float rnd = hash12(cell);
     vec2 off = hash22(cell) * 0.5;
@@ -116,13 +172,64 @@ void sampleStochasticLayer(float layer, vec2 uv, out vec4 albedoH, out vec4 norm
     vec2 uvB = uv * 0.73 + vec2(0.37, 0.61);
 
     float mask = smoothstep(-0.25, 0.25, gradientNoise(uv * 0.45));
-    vec4 a1 = texture(uMaterialAlbedo, vec3(uvA, layer));
-    vec4 a2 = texture(uMaterialAlbedo, vec3(uvB, layer));
-    vec4 n1 = texture(uMaterialNormalORM, vec3(uvA, layer));
-    vec4 n2 = texture(uMaterialNormalORM, vec3(uvB, layer));
+    vec4 a1 = textureGrad(uMaterialAlbedo, vec3(uvA, layer), dx, dy);
+    vec4 a2 = textureGrad(uMaterialAlbedo, vec3(uvB, layer), dx, dy);
+    vec4 n1 = textureGrad(uMaterialNormalORM, vec3(uvA, layer), dx, dy);
+    vec4 n2 = textureGrad(uMaterialNormalORM, vec3(uvB, layer), dx, dy);
 
     albedoH = mix(a1, a2, mask);
     normORM = mix(n1, n2, mask);
+}
+
+// Parallax Occlusion Mapping for near-camera relief
+vec2 computePOM(float layer, vec2 uv, vec3 viewTS, float scale, out float pomSelfShadow, vec3 lightTS) {
+    pomSelfShadow = 1.0;
+    if (scale <= 0.0005 || abs(viewTS.z) < 0.08) return uv;
+
+    const int numLayers = 8;
+    float layerDepth = 1.0 / float(numLayers);
+    vec2 deltaUV = (viewTS.xy / max(abs(viewTS.z), 0.22)) * scale / float(numLayers);
+
+    vec2 currUV = uv;
+    float currDepthMap = 1.0 - textureLod(uMaterialAlbedo, vec3(currUV, layer), 0.0).a;
+    float currLayerDepth = 0.0;
+
+    for (int i = 0; i < numLayers; ++i) {
+        if (currLayerDepth >= currDepthMap) break;
+        currUV -= deltaUV;
+        currDepthMap = 1.0 - textureLod(uMaterialAlbedo, vec3(currUV, layer), 0.0).a;
+        currLayerDepth += layerDepth;
+    }
+
+    // 3 binary refinement steps
+    vec2 stepUV = deltaUV * 0.5;
+    float stepDepth = layerDepth * 0.5;
+    for (int i = 0; i < 3; ++i) {
+        currLayerDepth -= stepDepth;
+        currUV += stepUV;
+        float d = 1.0 - textureLod(uMaterialAlbedo, vec3(currUV, layer), 0.0).a;
+        if (currLayerDepth < d) {
+            currLayerDepth += stepDepth;
+            currUV -= stepUV;
+        }
+        stepUV *= 0.5;
+        stepDepth *= 0.5;
+    }
+
+    // Subtle 4-tap POM micro self-shadowing
+    if (lightTS.z > 0.1) {
+        float hAtHit = 1.0 - currLayerDepth;
+        vec2 sDelta = (lightTS.xy / max(lightTS.z, 0.25)) * scale * 0.25;
+        float occ = 0.0;
+        for (int i = 1; i <= 4; ++i) {
+            float sampleH = textureLod(uMaterialAlbedo, vec3(currUV + sDelta * float(i), layer), 0.0).a;
+            float rayH = hAtHit + float(i) * 0.12;
+            occ = max(occ, (sampleH - rayH));
+        }
+        pomSelfShadow = clamp(1.0 - occ * 2.2, 0.35, 1.0);
+    }
+
+    return currUV;
 }
 
 // Triplanar projection for steep cliffs
@@ -198,6 +305,13 @@ float sampleTerrainShadow(vec3 worldPos, vec3 N, vec3 L, float viewDepth) {
 }
 
 void main() {
+    vec4 currClipT = ubo.unjitteredViewProj * vec4(inWorldPos, 1.0);
+    vec4 prevClipT = ubo.prevUnjitteredViewProj * vec4(inWorldPos, 1.0);
+    vec2 currUVT = (currClipT.xy / max(currClipT.w, 1e-5)) * 0.5 + 0.5;
+    vec2 prevUVT = (prevClipT.xy / max(prevClipT.w, 1e-5)) * 0.5 + 0.5;
+    outMotion = currUVT - prevUVT;
+    outReactive = 0.0;
+
     vec3 N = normalize(inNormal);
     vec3 L = normalize(ubo.sunDir.xyz);
     vec3 D = normalize(inWorldPos - ubo.cameraPos.xyz);
@@ -234,75 +348,104 @@ void main() {
 
     float slopeNoise = gradientNoise(inWorldPos.xz * 0.35) * 0.12;
     float cliffFactor = smoothstep(0.28, 0.55, slope + slopeNoise);
+    float talusMask = smoothstep(0.18, 0.34, slope + slopeNoise * 0.5) * (1.0 - cliffFactor);
 
-    // Layers: 0=Grass, 1=Granite, 2=Sand, 3=Snow, 4=CanyonSandstone, 5=Basalt, 6=Savanna, 7=Tundra
-    float w0 = 0.0, w1 = 0.0, w2 = 0.0, w3 = 0.0, w4 = 0.0, w5 = 0.0, w6 = 0.0, w7 = 0.0;
+    // 16 Material Layers:
+    // 0:Grass, 1:Granite, 2:Sand, 3:Snow, 4:Sandstone, 5:Limestone, 6:AutumnLeaves, 7:Tundra
+    // 8:TalusScree, 9:WetCobbles, 10:PineNeedles, 11:HeatherPeat, 12:GlacialIce, 13:Basalt, 14:CliffMoss
+    float weights[15];
+    for (int i = 0; i < 15; ++i) weights[i] = 0.0;
     float isSnow = 0.0;
+
+    float shoreCobble = smoothstep(0.01, 0.06, relH) * (1.0 - smoothstep(0.06, 0.14, relH)) * (1.0 - cliffFactor);
 
     if (preset == 0u) { // Mountains
         float sandToGrass = smoothstep(-0.02, 0.08, relH);
         float grassToRock = smoothstep(0.35, 0.65, relH);
-        w2 = 1.0 - sandToGrass;
-        w0 = sandToGrass * (1.0 - grassToRock) * (1.0 - cliffFactor);
-        w1 = clamp(grassToRock + cliffFactor, 0.0, 1.0) * (1.0 - w2 * 0.5);
+        weights[2] = (1.0 - sandToGrass) * (1.0 - shoreCobble * 0.5);
+        weights[9] = shoreCobble * 0.65;
+        weights[0] = sandToGrass * (1.0 - grassToRock) * (1.0 - cliffFactor) * (1.0 - talusMask * 0.65);
+        weights[8] = sandToGrass * (1.0 - grassToRock * 0.5) * talusMask * 0.85;
+        weights[1] = clamp(grassToRock + cliffFactor, 0.0, 1.0) * (1.0 - weights[2] * 0.5);
         float snowAlt = smoothstep(0.55, 0.75, relH + slopeNoise);
         float snowSlope = 1.0 - smoothstep(0.25, 0.55, slope);
-        w3 = clamp(snowAlt * snowSlope * 1.2, 0.0, 1.0);
-        w0 *= (1.0 - w3);
-        w1 *= (1.0 - w3);
-        w2 *= (1.0 - w3);
-        isSnow = w3;
+        weights[3] = clamp(snowAlt * snowSlope * 1.2, 0.0, 1.0);
+        weights[12] = clamp(snowAlt * (1.0 - snowSlope) * 0.45, 0.0, 0.55);
+        float cov = clamp(weights[3] + weights[12], 0.0, 1.0);
+        weights[0] *= (1.0 - cov);
+        weights[1] *= (1.0 - cov);
+        weights[2] *= (1.0 - cov);
+        weights[8] *= (1.0 - cov);
+        isSnow = cov;
     } else if (preset == 1u) { // Hills
         float sandToGrass = smoothstep(-0.03, 0.06, relH);
-        w2 = 1.0 - sandToGrass;
-        w0 = sandToGrass * (1.0 - cliffFactor * 0.85);
-        w1 = sandToGrass * cliffFactor * 0.85;
+        weights[2] = 1.0 - sandToGrass;
+        weights[9] = shoreCobble * 0.55;
+        weights[0] = sandToGrass * (1.0 - cliffFactor * 0.85);
+        weights[1] = sandToGrass * cliffFactor * 0.85;
     } else if (preset == 2u) { // Canyons
         float sandToRock = smoothstep(0.0, 0.08, relH);
         float topGrass = smoothstep(0.70, 0.95, relH) * (1.0 - cliffFactor);
-        w2 = 1.0 - sandToRock;
-        w0 = topGrass;
-        w4 = sandToRock * (1.0 - topGrass);
+        weights[2] = 1.0 - sandToRock;
+        weights[0] = topGrass;
+        weights[4] = sandToRock * (1.0 - topGrass);
+        weights[8] = sandToRock * talusMask * 0.45;
     } else if (preset == 3u) { // Islands
         float beachToJungle = smoothstep(0.01, 0.10, relH);
         float basaltAlt = smoothstep(0.50, 0.90, relH);
         float basaltMask = clamp(basaltAlt + cliffFactor * 0.90, 0.0, 1.0);
-        w2 = 1.0 - beachToJungle;
-        w0 = beachToJungle * (1.0 - basaltMask);
-        w5 = beachToJungle * basaltMask;
+        weights[2] = 1.0 - beachToJungle;
+        weights[0] = beachToJungle * (1.0 - basaltMask);
+        weights[13] = beachToJungle * basaltMask;
     } else if (preset == 5u) { // Alpine Emerald Valley
         float sandToGrass = smoothstep(-0.01, 0.07, relH);
         float grassToRock = smoothstep(0.28, 0.52, relH);
-        w2 = 1.0 - sandToGrass;
-        w0 = sandToGrass * (1.0 - grassToRock) * (1.0 - cliffFactor);
-        w1 = clamp(grassToRock + cliffFactor, 0.0, 1.0) * (1.0 - w2 * 0.5);
+        float pineFloor = smoothstep(0.10, 0.35, relH) * (1.0 - grassToRock) * (1.0 - cliffFactor) *
+                          smoothstep(-0.1, 0.3, fbm(inWorldPos.xz * 0.022, 2));
+        weights[2] = 1.0 - sandToGrass;
+        weights[9] = shoreCobble * 0.70;
+        weights[0] = sandToGrass * (1.0 - grassToRock) * (1.0 - cliffFactor) * (1.0 - pineFloor * 0.75);
+        weights[10] = sandToGrass * pineFloor * 0.75;
+        weights[8] = sandToGrass * talusMask * 0.65;
+        weights[1] = clamp(grassToRock + cliffFactor, 0.0, 1.0) * (1.0 - weights[2] * 0.5);
         float snowAlt = smoothstep(0.50, 0.72, relH + slopeNoise);
         float snowSlope = 1.0 - smoothstep(0.26, 0.56, slope);
-        w3 = clamp(snowAlt * snowSlope * 1.2, 0.0, 1.0);
-        w0 *= (1.0 - w3);
-        w1 *= (1.0 - w3);
-        w2 *= (1.0 - w3);
-        isSnow = w3;
+        weights[3] = clamp(snowAlt * snowSlope * 1.2, 0.0, 1.0);
+        weights[12] = clamp(snowAlt * (1.0 - snowSlope) * 0.5, 0.0, 0.6);
+        float cov = clamp(weights[3] + weights[12], 0.0, 1.0);
+        weights[0] *= (1.0 - cov);
+        weights[1] *= (1.0 - cov);
+        weights[2] *= (1.0 - cov);
+        weights[8] *= (1.0 - cov);
+        weights[10] *= (1.0 - cov);
+        isSnow = cov;
     } else if (preset == 6u) { // Arctic Tundra & Fjords
         float snowMask = smoothstep(0.28, 0.62, relH + slopeNoise * 1.4) * (1.0 - smoothstep(0.32, 0.62, slope));
-        w1 = cliffFactor * 0.85;
-        w7 = (1.0 - cliffFactor * 0.85) * (1.0 - snowMask);
-        w3 = (1.0 - cliffFactor * 0.85) * snowMask;
-        isSnow = w3;
+        float iceMask = smoothstep(0.45, 0.75, relH) * cliffFactor;
+        weights[1] = cliffFactor * 0.65 * (1.0 - iceMask);
+        weights[12] = iceMask * 0.85;
+        weights[7] = (1.0 - cliffFactor * 0.85) * (1.0 - snowMask);
+        weights[3] = (1.0 - cliffFactor * 0.85) * snowMask;
+        isSnow = clamp(weights[3] + weights[12], 0.0, 1.0);
     } else if (preset == 7u) { // Autumn Highlands
         float shoreSand = 1.0 - smoothstep(-0.02, 0.06, relH);
         float rockMask = clamp(smoothstep(0.55, 0.85, relH) + cliffFactor * 0.90, 0.0, 1.0);
         float autPatch = smoothstep(-0.20, 0.35, fbm(inWorldPos.xz * 0.018, 2));
-        w2 = shoreSand;
-        w1 = (1.0 - shoreSand) * rockMask;
-        w6 = (1.0 - shoreSand) * (1.0 - rockMask) * mix(0.45, 0.95, autPatch);
-        w0 = (1.0 - shoreSand) * (1.0 - rockMask) * (1.0 - mix(0.45, 0.95, autPatch));
+        float heatherPatch = smoothstep(0.05, 0.45, fbm(inWorldPos.xz * 0.032 + vec2(9.1, 4.3), 2));
+        weights[2] = shoreSand;
+        weights[9] = shoreCobble * 0.60;
+        weights[1] = (1.0 - shoreSand) * rockMask;
+        weights[6] = (1.0 - shoreSand) * (1.0 - rockMask) * mix(0.35, 0.75, autPatch) * (1.0 - heatherPatch * 0.5);
+        weights[11] = (1.0 - shoreSand) * (1.0 - rockMask) * heatherPatch * 0.65;
+        weights[0] = (1.0 - shoreSand) * (1.0 - rockMask) * (1.0 - mix(0.45, 0.95, autPatch)) * (1.0 - heatherPatch * 0.5);
     } else if (preset == 8u) { // Karst Peaks & Bamboo
         float sandMask = 1.0 - smoothstep(-0.02, 0.06, relH);
         float karstWall = smoothstep(0.24, 0.50, slope + slopeNoise * 0.8);
-        w2 = sandMask;
-        w5 = (1.0 - sandMask) * karstWall;
-        w0 = (1.0 - sandMask) * (1.0 - karstWall);
+        float dampMoss = smoothstep(0.1, 0.45, fbm(inWorldPos.xz * 0.03, 2)) * karstWall;
+        weights[2] = sandMask;
+        weights[5] = (1.0 - sandMask) * (karstWall - dampMoss * 0.55);
+        weights[14] = (1.0 - sandMask) * dampMoss * 0.55;
+        weights[0] = (1.0 - sandMask) * (1.0 - karstWall);
     } else { // Multi-Biome World
         vec2 macroP = inWorldPos.xz * 0.00045;
         float continent = fbm(macroP, 3);
@@ -315,52 +458,71 @@ void main() {
         float humidMask = smoothstep(-0.05, 0.22, moisture);
 
         float sandMask = 1.0 - smoothstep(-0.02, 0.08, relH);
-        w2 = sandMask;
-        float rem = 1.0 - w2;
-        w0 = rem * (wMid * (1.0 - smoothstep(-0.05, 0.20, temp)) + wIsland) * (1.0 - cliffFactor);
-        w6 = rem * wMid * smoothstep(-0.05, 0.20, temp) * (1.0 - cliffFactor);
-        w7 = rem * wHighland * coldMask * (1.0 - cliffFactor * 0.8);
-        w5 = rem * wHighland * (1.0 - coldMask) * humidMask * cliffFactor;
-        w0 += rem * wHighland * (1.0 - coldMask) * humidMask * (1.0 - cliffFactor);
-        w1 = rem * cliffFactor * (1.0 - humidMask);
-        w4 = rem * wHighland * (1.0 - coldMask) * (1.0 - humidMask) * 0.45;
+        weights[2] = sandMask;
+        weights[9] = shoreCobble * 0.55;
+        float rem = 1.0 - weights[2];
+        weights[0] = rem * (wMid * (1.0 - smoothstep(-0.05, 0.20, temp)) + wIsland) * (1.0 - cliffFactor);
+        weights[6] = rem * wMid * smoothstep(-0.05, 0.20, temp) * (1.0 - cliffFactor);
+        weights[7] = rem * wHighland * coldMask * (1.0 - cliffFactor * 0.8);
+        weights[5] = rem * wHighland * (1.0 - coldMask) * humidMask * cliffFactor;
+        weights[0] += rem * wHighland * (1.0 - coldMask) * humidMask * (1.0 - cliffFactor);
+        weights[1] = rem * cliffFactor * (1.0 - humidMask);
+        weights[8] = rem * talusMask * 0.45;
+        weights[4] = rem * wHighland * (1.0 - coldMask) * (1.0 - humidMask) * 0.45;
         isSnow = smoothstep(0.55, 0.80, relH) * coldMask * (1.0 - slope * 0.6);
-        w3 = isSnow * 0.85;
+        weights[3] = isSnow * 0.85;
     }
 
     vec3 surfaceAlbedo = vec3(0.0);
     vec3 tangentNorm = vec3(0.0, 0.0, 1.0);
     float surfaceRoughness = 0.85;
     float bakedAO = 1.0;
+    float pomShadow = 1.0;
 
     float camDist = length(ubo.cameraPos.xyz - inWorldPos);
+    vec3 upRef = (abs(N.y) < 0.99) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    vec3 T = normalize(cross(upRef, N));
+    vec3 B = cross(N, T);
 
     if (ubo.shadowParams.w > 0.5) {
         vec2 uv = inWorldPos.xz * 0.14;
-        float weights[8] = float[8](w0, w1, w2, w3, w4, w5, w6, w7);
-        vec4 albedos[8];
-        vec4 norms[8];
+
+        // Near-camera POM using the dominant material layer
+        float pomScale = ubo.materialParams.x * (1.0 - smoothstep(22.0, 38.0, camDist));
+        if (pomScale > 0.0005 && slope < 0.55) {
+            int domLayer = 0;
+            float maxW = -1.0;
+            for (int i = 0; i < 15; ++i) {
+                if (weights[i] > maxW) {
+                    maxW = weights[i];
+                    domLayer = i;
+                }
+            }
+            vec3 viewTS = vec3(dot(V, T), dot(V, B), dot(V, N));
+            vec3 lightTS = vec3(dot(L, T), dot(L, B), dot(L, N));
+            uv = computePOM(float(domLayer), uv, viewTS, pomScale, pomShadow, lightTS);
+        }
+
+        vec4 albedos[15];
+        vec4 norms[15];
         float maxH = -1.0;
 
-        for (int i = 0; i < 8; ++i) {
+        for (int i = 0; i < 15; ++i) {
             if (weights[i] > 0.04) {
                 if (camDist > 420.0) {
                     albedos[i] = texture(uMaterialAlbedo, vec3(uv * 0.65, float(i)));
                     norms[i] = texture(uMaterialNormalORM, vec3(uv * 0.65, float(i)));
-                } else if (camDist < 220.0 && slope > 0.35 && (i == 1 || i == 4 || i == 5)) {
+                } else if (camDist < 220.0 && slope > 0.35 && (i == 1 || i == 4 || i == 5 || i == 13 || i == 14)) {
                     sampleTriplanarLayer(float(i), inWorldPos, N, albedos[i], norms[i]);
                 } else {
                     sampleStochasticLayer(float(i), uv, albedos[i], norms[i]);
                 }
                 maxH = max(maxH, albedos[i].a + weights[i]);
-            } else {
-                albedos[i] = vec4(0.0);
-                norms[i] = vec4(0.5, 0.5, 0.85, 1.0);
             }
         }
 
         // Height-based splat blending
-        float blendDepth = 0.22;
+        float blendDepth = max(ubo.materialParams.y, 0.04);
         float hThreshold = maxH - blendDepth;
         float sumW = 0.0;
         vec3 accAlbedo = vec3(0.0);
@@ -368,7 +530,7 @@ void main() {
         float accRough = 0.0;
         float accAO = 0.0;
 
-        for (int i = 0; i < 8; ++i) {
+        for (int i = 0; i < 15; ++i) {
             if (weights[i] > 0.04) {
                 float hw = max(albedos[i].a + weights[i] - hThreshold, 0.0);
                 hw = hw * weights[i];
@@ -381,9 +543,12 @@ void main() {
         }
 
         float invW = 1.0 / max(sumW, 1e-4);
+        // Dual-scale macro + micro albedo variation
         float macroTint = fbm(inWorldPos.xz * 0.025, 2) * 0.16 + 1.0;
-        surfaceAlbedo = accAlbedo * invW * macroTint;
-        tangentNorm = normalize(vec3(accNormXY * invW * 1.15, 1.0));
+        float microTint = fbm(inWorldPos.xz * 0.12, 2) * 0.08 + 1.0;
+        surfaceAlbedo = accAlbedo * invW * macroTint * microTint;
+        float nScale = (ubo.materialParams.w > 0.01) ? ubo.materialParams.w : 1.18;
+        tangentNorm = normalize(vec3(accNormXY * invW * nScale, 1.0));
         surfaceRoughness = accRough * invW;
         bakedAO = accAO * invW;
     } else {
@@ -395,18 +560,27 @@ void main() {
         vec3 colBasalt = vec3(0.10, 0.11, 0.12);
         vec3 colSavanna = vec3(0.42, 0.34, 0.14);
         vec3 colTundra = vec3(0.22, 0.23, 0.16);
-        float wSum = max(w0 + w1 + w2 + w3 + w4 + w5 + w6 + w7, 1e-4);
-        surfaceAlbedo = (colGrass * w0 + colRock * w1 + colSand * w2 + colSnow * w3 +
-                         colClay * w4 + colBasalt * w5 + colSavanna * w6 + colTundra * w7) / wSum;
+        float wSum = max(weights[0] + weights[1] + weights[2] + weights[3] + weights[4] + weights[5] + weights[6] + weights[7] + weights[8] + weights[9] + weights[10] + weights[11] + weights[12] + weights[13] + weights[14], 1e-4);
+        surfaceAlbedo = (colGrass * weights[0] + colRock * weights[1] + colSand * weights[2] + colSnow * weights[3] +
+                         colClay * weights[4] + colBasalt * weights[5] + colSavanna * weights[6] + colTundra * weights[7] +
+                         colRock * (weights[8] + weights[9] + weights[13]) + colGrass * (weights[10] + weights[11] + weights[14]) +
+                         colSnow * weights[12]) / wSum;
         surfaceRoughness = mix(0.85, 0.40, isSnow);
     }
 
-    // Transform tangent normal to world space (RNM-style perturbation on terrain heightfield normal)
-    vec3 upRef = (abs(N.y) < 0.99) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-    vec3 T = normalize(cross(upRef, N));
-    vec3 B = cross(N, T);
     vec3 finalNormal = normalize(T * tangentNorm.x + B * tangentNorm.y + N * tangentNorm.z);
     float roughness = clamp(surfaceRoughness, 0.08, 0.98);
+
+    if (debugMode == 4) {
+        outColor = vec4(surfaceAlbedo, 1.0);
+        return;
+    } else if (debugMode == 5) {
+        outColor = vec4(finalNormal * 0.5 + 0.5, 1.0);
+        return;
+    } else if (debugMode == 6) {
+        outColor = vec4(roughness, bakedAO, pomShadow, 1.0);
+        return;
+    }
 
     // Dynamic Weather: Snow Accumulation & Rain Wetness / Puddles
     float cloudCoverage = clamp(ubo.weatherParams.x, 0.0, 1.0);
@@ -454,7 +628,7 @@ void main() {
 
     // Cook-Torrance PBR Direct Lighting + 4-Cascade CSM Shadow + Drifting Cloud Shadows
     float viewDepth = max(-(ubo.view * vec4(inWorldPos, 1.0)).z, 0.0);
-    float shadow = sampleTerrainShadow(inWorldPos, N, L, viewDepth);
+    float shadow = sampleTerrainShadow(inWorldPos, N, L, viewDepth) * pomShadow;
 
     if (cloudCoverage > 0.10) {
         vec2 cloudProjXZ = inWorldPos.xz + L.xz / max(abs(L.y), 0.15) * 1200.0;

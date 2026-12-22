@@ -6,6 +6,7 @@ layout(location = 2) in vec3 inColor;
 
 layout(location = 3) in vec4 inInstancePos;
 layout(location = 4) in vec4 inInstanceParams;
+layout(location = 5) in vec2 inUV;
 
 layout(set = 0, binding = 0) uniform GlobalUBO {
     mat4 viewProj;
@@ -28,6 +29,11 @@ layout(set = 0, binding = 0) uniform GlobalUBO {
     vec4 weatherParams;
     vec4 weatherParams2;
     vec4 tracingParams;
+    vec4 materialParams;
+    mat4 prevViewProj;
+    mat4 unjitteredViewProj;
+    mat4 prevUnjitteredViewProj;
+    vec4 jitterParams;
 } ubo;
 
 layout(location = 0) out vec3 outWorldPos;
@@ -35,6 +41,7 @@ layout(location = 1) out vec3 outNormal;
 layout(location = 2) out vec3 outColor;
 layout(location = 3) out vec3 outLocalPos;
 layout(location = 4) flat out uint outObjType;
+layout(location = 5) out vec2 outUV;
 
 void main() {
     float scale = inInstancePos.w;
@@ -54,9 +61,9 @@ void main() {
     vec3 localNormal = inNormal;
     localNormal.xz = rotMat * localNormal.xz;
 
-    if (objType == 0u || objType == 1u || objType == 3u || objType == 7u) {
+    if (objType != 4u && objType != 5u) {
         float windScale = clamp(ubo.weatherParams2.x * 0.14, 0.35, 3.0);
-        float windStrength = ((objType == 3u) ? 0.35 : 0.15) * windScale;
+        float windStrength = ((objType == 3u) ? 0.35 : ((objType == 6u || objType == 9u || objType == 10u) ? 0.22 : 0.15)) * windScale;
         float windSway = sin(time * (2.5 + windScale * 0.8) + inInstancePos.x * 0.35 + inInstancePos.z * 0.25) * windStrength * max(0.0, inPosition.y);
         localPos.x += windSway;
         localPos.z += windSway * 0.5;
@@ -81,6 +88,7 @@ void main() {
     outColor = tintedColor;
     outLocalPos = inPosition;
     outObjType = objType;
+    outUV = inUV;
 
     gl_Position = ubo.viewProj * vec4(worldPos, 1.0);
 }

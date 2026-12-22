@@ -8,6 +8,25 @@
 #include <GLFW/glfw3.h>
 #include "core/EngineConstants.hpp"
 
+struct TerrainConfig;
+class FoliageRenderer;
+
+enum class CameraMode {
+    FreeFly = 0,
+    Player = 1
+};
+
+struct PlayerState {
+    bool grounded = false;
+    bool swimming = false;
+    bool underwater = false;
+    bool crouching = false;
+    bool sprinting = false;
+    bool onStructure = false;
+    float speed = 0.0f;
+    float groundHeight = 0.0f;
+};
+
 class Camera {
 public:
     Camera(
@@ -16,8 +35,19 @@ public:
     );
 
     void update(float deltaTime, GLFWwindow* window);
+    void updatePlayer(
+        float deltaTime,
+        GLFWwindow* window,
+        const TerrainConfig& config,
+        const FoliageRenderer* foliage
+    );
     void onMouseMove(double xpos, double ypos);
     void setAspectRatio(float aspect);
+
+    CameraMode getMode() const { return m_mode; }
+    void setMode(CameraMode mode, const TerrainConfig& config);
+    void snapToGround(const TerrainConfig& config);
+    const PlayerState& getPlayerState() const { return m_playerState; }
 
     glm::mat4 getViewMatrix() const;
     glm::mat4 getProjMatrix() const;
@@ -63,4 +93,15 @@ private:
     double m_lastX = 0.0;
     double m_lastY = 0.0;
     bool m_isMouseCaptured = false;
+
+    CameraMode m_mode = CameraMode::FreeFly;
+    PlayerState m_playerState{};
+    float m_currentEyeHeight = 1.75f;
+    float m_verticalVelocity = 0.0f;
+    float m_coyoteTimer = 0.0f;
+    float m_bobPhase = 0.0f;
+    float m_bobOffset = 0.0f;
+    float m_landingDip = 0.0f;
+    bool m_headBobEnabled = true;
+    bool m_jumpWasDown = false;
 };

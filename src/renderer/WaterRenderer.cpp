@@ -147,11 +147,13 @@ void WaterRenderer::createPipeline(rhi::RHIDevice& device) {
     desc.depthCompareOp = rhi::CompareOp::LessOrEqual;
     desc.blendEnable = true;
     desc.colorFormat = rhi::Format::RGBA16F;
+    desc.colorAttachmentCount = 3;
+    desc.colorFormats = {rhi::Format::RGBA16F, rhi::Format::RG16F, rhi::Format::R8_UNORM};
     desc.depthFormat = rhi::Format::D32F;
     desc.hasDepth = true;
     desc.usesUniformBuffer = true;
     desc.usesStorageBuffer = false;
-    desc.numSampledTextures = 7; // DispFoam, Ripples, NormalSlope, ShadowAtlas, SkyViewLUT, OpaqueColor, OpaqueDepth
+    desc.numSampledTextures = 8; // DispFoam, Ripples, NormalSlope, ShadowAtlas, SkyViewLUT, OpaqueColor, OpaqueDepth, RTWaterRefl
     desc.pushConstantSize = sizeof(WaterPushConstants);
     desc.pushConstantStages = rhi::ShaderStage::Vertex | rhi::ShaderStage::Fragment;
 
@@ -230,6 +232,11 @@ void WaterRenderer::recordRenderCommands(const FrameContext& frame) {
     cmd.bindTexture(4, frame.atmosphere->getSkyViewLUT(), frame.atmosphere->getLinearSampler());
     cmd.bindTexture(5, *frame.opaqueColor, *m_clampSampler);
     cmd.bindTexture(6, *frame.opaqueDepth, *m_nearestSampler);
+    if (frame.rtWaterRefl) {
+        cmd.bindTexture(7, *frame.rtWaterRefl, *m_clampSampler);
+    } else {
+        cmd.bindTexture(7, *frame.opaqueColor, *m_clampSampler);
+    }
 
     const glm::vec3& camPos = frame.camera->getPosition();
     float snappedX = std::floor(camPos.x * 2.0f) * 0.5f;

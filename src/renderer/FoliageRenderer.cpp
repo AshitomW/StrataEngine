@@ -1,5 +1,6 @@
 #include "renderer/FoliageRenderer.hpp"
 #include "renderer/AtmosphereRenderer.hpp"
+#include "renderer/MaterialLibrary.hpp"
 #include "renderer/ShadowRenderer.hpp"
 #include "terrain/TerrainNoiseCPU.hpp"
 #include <cmath>
@@ -22,10 +23,11 @@ void FoliageRenderer::createModels(rhi::RHIDevice& device) {
     auto addTapered = [&](float rBot, float rTop, float minY, float maxY, float offX, float offZ, int sides, glm::vec3 col) {
         uint32_t base = static_cast<uint32_t>(vertices.size());
         for (int i = 0; i < sides; ++i) {
-            float a = static_cast<float>(i) / static_cast<float>(sides) * 2.0f * 3.14159f;
+            float u = static_cast<float>(i) / static_cast<float>(sides);
+            float a = u * 2.0f * 3.14159f;
             glm::vec3 n(std::cos(a), 0.1f, std::sin(a));
-            vertices.push_back({glm::vec3(std::cos(a) * rBot, minY, std::sin(a) * rBot), glm::normalize(n), col * 0.85f});
-            vertices.push_back({glm::vec3(offX + std::cos(a) * rTop, maxY, offZ + std::sin(a) * rTop), glm::normalize(n), col});
+            vertices.push_back({glm::vec3(std::cos(a) * rBot, minY, std::sin(a) * rBot), glm::normalize(n), col * 0.85f, glm::vec2(u * 2.0f, 0.0f)});
+            vertices.push_back({glm::vec3(offX + std::cos(a) * rTop, maxY, offZ + std::sin(a) * rTop), glm::normalize(n), col, glm::vec2(u * 2.0f, 2.0f)});
         }
         for (int i = 0; i < sides; ++i) {
             int next = (i + 1) % sides;
@@ -36,15 +38,16 @@ void FoliageRenderer::createModels(rhi::RHIDevice& device) {
 
     auto addCone = [&](float baseY, float topY, float radius, float offX, float offZ, int sides, glm::vec3 baseCol, glm::vec3 tipCol) {
         uint32_t tipIdx = static_cast<uint32_t>(vertices.size());
-        vertices.push_back({glm::vec3(offX, topY, offZ), glm::vec3(0.0f, 1.0f, 0.0f), tipCol});
+        vertices.push_back({glm::vec3(offX, topY, offZ), glm::vec3(0.0f, 1.0f, 0.0f), tipCol, glm::vec2(0.5f, 1.0f)});
         uint32_t base = static_cast<uint32_t>(vertices.size());
 
         for (int i = 0; i < sides; ++i) {
-            float a = static_cast<float>(i) / static_cast<float>(sides) * 2.0f * 3.14159f;
+            float u = static_cast<float>(i) / static_cast<float>(sides);
+            float a = u * 2.0f * 3.14159f;
             float x = offX + std::cos(a) * radius;
             float z = offZ + std::sin(a) * radius;
             glm::vec3 n = glm::normalize(glm::vec3(std::cos(a), 0.45f, std::sin(a)));
-            vertices.push_back({glm::vec3(x, baseY, z), n, baseCol});
+            vertices.push_back({glm::vec3(x, baseY, z), n, baseCol, glm::vec2(u * 2.0f, 0.0f)});
         }
         for (int i = 0; i < sides; ++i) {
             int next = (i + 1) % sides;
@@ -68,7 +71,7 @@ void FoliageRenderer::createModels(rhi::RHIDevice& device) {
                 glm::vec3 dir(std::sin(phi) * std::cos(theta), std::cos(phi), std::sin(phi) * std::sin(theta));
                 glm::vec3 pos(dir.x * rx * jag, dir.y * ry * jag + 0.15f * ry, dir.z * rz * jag);
                 float shade = 0.72f + 0.38f * std::max(0.0f, dir.y);
-                vertices.push_back({pos, glm::normalize(dir), col * shade});
+                vertices.push_back({pos, glm::normalize(dir), col * shade, glm::vec2(u * 2.0f, v * 2.0f)});
             }
         }
         for (int r = 0; r < rings; ++r) {
@@ -119,9 +122,9 @@ void FoliageRenderer::createModels(rhi::RHIDevice& device) {
         uint32_t pBase = static_cast<uint32_t>(vertices.size());
         glm::vec3 frondDark(0.05f, 0.19f, 0.05f);
         glm::vec3 frondBright(0.12f, 0.32f, 0.09f);
-        vertices.push_back({glm::vec3(0.75f, 6.4f, 0.30f), glm::vec3(0.0f, 1.0f, 0.0f), frondDark});
-        vertices.push_back({glm::vec3(0.75f + dx * 0.45f, lift, 0.30f + dz * 0.45f), glm::vec3(0.0f, 1.0f, 0.0f), frondBright});
-        vertices.push_back({glm::vec3(0.75f + dx, droop, 0.30f + dz), glm::vec3(0.0f, 0.7f, 0.0f), frondDark});
+        vertices.push_back({glm::vec3(0.75f, 6.4f, 0.30f), glm::vec3(0.0f, 1.0f, 0.0f), frondDark, glm::vec2(0.0f, 0.0f)});
+        vertices.push_back({glm::vec3(0.75f + dx * 0.45f, lift, 0.30f + dz * 0.45f), glm::vec3(0.0f, 1.0f, 0.0f), frondBright, glm::vec2(0.5f, 0.5f)});
+        vertices.push_back({glm::vec3(0.75f + dx, droop, 0.30f + dz), glm::vec3(0.0f, 0.7f, 0.0f), frondDark, glm::vec2(1.0f, 1.0f)});
         indices.push_back(pBase); indices.push_back(pBase + 1); indices.push_back(pBase + 2);
     }
     m_modelMeshes[2].indexCount = static_cast<uint32_t>(indices.size()) - m_modelMeshes[2].firstIndex;
@@ -156,10 +159,10 @@ void FoliageRenderer::createModels(rhi::RHIDevice& device) {
         float dz = std::sin(angle) * gWidth;
         uint32_t qBase = static_cast<uint32_t>(vertices.size());
         glm::vec3 n(std::sin(angle), 0.2f, -std::cos(angle));
-        vertices.push_back({glm::vec3(-dx, -0.4f, -dz), n, gColBottom});
-        vertices.push_back({glm::vec3( dx, -0.4f,  dz), n, gColBottom});
-        vertices.push_back({glm::vec3(-dx * 0.85f + 0.12f, gHeight, -dz * 0.85f), n, gColTop});
-        vertices.push_back({glm::vec3( dx * 0.85f + 0.12f, gHeight,  dz * 0.85f), n, gColTop});
+        vertices.push_back({glm::vec3(-dx, -0.4f, -dz), n, gColBottom, glm::vec2(0.0f, 0.0f)});
+        vertices.push_back({glm::vec3( dx, -0.4f,  dz), n, gColBottom, glm::vec2(1.0f, 0.0f)});
+        vertices.push_back({glm::vec3(-dx * 0.85f + 0.12f, gHeight, -dz * 0.85f), n, gColTop, glm::vec2(0.0f, 1.0f)});
+        vertices.push_back({glm::vec3( dx * 0.85f + 0.12f, gHeight,  dz * 0.85f), n, gColTop, glm::vec2(1.0f, 1.0f)});
         indices.push_back(qBase + 0); indices.push_back(qBase + 2); indices.push_back(qBase + 1);
         indices.push_back(qBase + 1); indices.push_back(qBase + 2); indices.push_back(qBase + 3);
     }
@@ -186,10 +189,11 @@ void FoliageRenderer::createModels(rhi::RHIDevice& device) {
         uint32_t cBase = static_cast<uint32_t>(vertices.size());
         const int sides = 5;
         for (int i = 0; i < sides; ++i) {
-            float a = static_cast<float>(i) / static_cast<float>(sides) * 2.0f * 3.14159f;
+            float u = static_cast<float>(i) / static_cast<float>(sides);
+            float a = u * 2.0f * 3.14159f;
             glm::vec3 n(std::cos(a), 0.1f, std::sin(a));
-            vertices.push_back({glm::vec3(bx + std::cos(a) * 0.13f, -0.6f, bz + std::sin(a) * 0.13f), glm::normalize(n), bambooStalk * 0.8f});
-            vertices.push_back({glm::vec3(tx + std::cos(a) * 0.08f, h, tz + std::sin(a) * 0.08f), glm::normalize(n), bambooStalk});
+            vertices.push_back({glm::vec3(bx + std::cos(a) * 0.13f, -0.6f, bz + std::sin(a) * 0.13f), glm::normalize(n), bambooStalk * 0.8f, glm::vec2(u, 0.0f)});
+            vertices.push_back({glm::vec3(tx + std::cos(a) * 0.08f, h, tz + std::sin(a) * 0.08f), glm::normalize(n), bambooStalk, glm::vec2(u, 4.0f)});
         }
         for (int i = 0; i < sides; ++i) {
             int next = (i + 1) % sides;
@@ -201,12 +205,116 @@ void FoliageRenderer::createModels(rhi::RHIDevice& device) {
     }
     m_modelMeshes[7].indexCount = static_cast<uint32_t>(indices.size()) - m_modelMeshes[7].firstIndex;
 
+    // 8: Mangrove / Swamp Willow (arched prop roots + drooping wetland canopy)
+    m_modelMeshes[8].firstIndex = static_cast<uint32_t>(indices.size());
+    glm::vec3 mangroveBark(0.21f, 0.16f, 0.11f);
+    glm::vec3 mangroveLeafDark(0.05f, 0.18f, 0.06f);
+    glm::vec3 mangroveLeafLight(0.14f, 0.29f, 0.09f);
+    for (int r = 0; r < 5; ++r) {
+        float ang = static_cast<float>(r) * (2.0f * 3.14159f / 5.0f);
+        float rx = std::cos(ang) * 1.45f;
+        float rz = std::sin(ang) * 1.45f;
+        uint32_t rb = static_cast<uint32_t>(vertices.size());
+        const int sides = 5;
+        for (int i = 0; i < sides; ++i) {
+            float u = static_cast<float>(i) / static_cast<float>(sides);
+            float a = u * 2.0f * 3.14159f;
+            glm::vec3 n = glm::normalize(glm::vec3(std::cos(a), 0.15f, std::sin(a)));
+            vertices.push_back({glm::vec3(rx + std::cos(a) * 0.16f, -1.4f, rz + std::sin(a) * 0.16f), n, mangroveBark * 0.8f, glm::vec2(u, 0.0f)});
+            vertices.push_back({glm::vec3(rx * 0.18f + std::cos(a) * 0.11f, 2.3f, rz * 0.18f + std::sin(a) * 0.11f), n, mangroveBark, glm::vec2(u, 2.0f)});
+        }
+        for (int i = 0; i < sides; ++i) {
+            int next = (i + 1) % sides;
+            indices.push_back(rb + i * 2); indices.push_back(rb + i * 2 + 1); indices.push_back(rb + next * 2);
+            indices.push_back(rb + next * 2); indices.push_back(rb + i * 2 + 1); indices.push_back(rb + next * 2 + 1);
+        }
+    }
+    addTapered(0.42f, 0.24f, 1.4f, 5.2f, 0.35f, 0.20f, 7, mangroveBark);
+    addCone(3.4f, 6.2f, 3.3f, 0.35f, 0.20f, 9, mangroveLeafDark, mangroveLeafLight);
+    addCone(4.4f, 7.1f, 2.5f, -0.55f, 0.45f, 8, mangroveLeafDark, mangroveLeafLight);
+    addCone(4.2f, 6.9f, 2.3f, 0.90f, -0.50f, 8, mangroveLeafDark, mangroveLeafLight);
+    m_modelMeshes[8].indexCount = static_cast<uint32_t>(indices.size()) - m_modelMeshes[8].firstIndex;
+
+    // 9: Tropical Fern / Forest Understory Shrub (8 radiating arched fronds)
+    m_modelMeshes[9].firstIndex = static_cast<uint32_t>(indices.size());
+    glm::vec3 fernBase(0.05f, 0.18f, 0.04f);
+    glm::vec3 fernTip(0.16f, 0.36f, 0.09f);
+    for (int f = 0; f < 8; ++f) {
+        float ang = static_cast<float>(f) * (2.0f * 3.14159f / 8.0f);
+        float len = (f % 2 == 0) ? 1.85f : 1.35f;
+        float midY = (f % 2 == 0) ? 1.05f : 1.30f;
+        float tipY = (f % 2 == 0) ? 0.42f : 0.78f;
+        float dx = std::cos(ang) * len;
+        float dz = std::sin(ang) * len;
+        float sx = -std::sin(ang) * 0.28f;
+        float sz = std::cos(ang) * 0.28f;
+        uint32_t fb = static_cast<uint32_t>(vertices.size());
+        glm::vec3 n = glm::normalize(glm::vec3(dx * 0.2f, 1.0f, dz * 0.2f));
+        vertices.push_back({glm::vec3(-sx * 0.4f, -0.25f, -sz * 0.4f), n, fernBase, glm::vec2(0.0f, 0.0f)});
+        vertices.push_back({glm::vec3( sx * 0.4f, -0.25f,  sz * 0.4f), n, fernBase, glm::vec2(1.0f, 0.0f)});
+        vertices.push_back({glm::vec3(dx * 0.5f - sx, midY, dz * 0.5f - sz), n, fernTip, glm::vec2(0.0f, 0.5f)});
+        vertices.push_back({glm::vec3(dx * 0.5f + sx, midY, dz * 0.5f + sz), n, fernTip, glm::vec2(1.0f, 0.5f)});
+        vertices.push_back({glm::vec3(dx, tipY, dz), glm::normalize(glm::vec3(dx, 0.4f, dz)), fernTip, glm::vec2(0.5f, 1.0f)});
+        indices.push_back(fb + 0); indices.push_back(fb + 2); indices.push_back(fb + 1);
+        indices.push_back(fb + 1); indices.push_back(fb + 2); indices.push_back(fb + 3);
+        indices.push_back(fb + 2); indices.push_back(fb + 4); indices.push_back(fb + 3);
+    }
+    m_modelMeshes[9].indexCount = static_cast<uint32_t>(indices.size()) - m_modelMeshes[9].firstIndex;
+
+    // 10: Marsh Reeds & Cattails
+    m_modelMeshes[10].firstIndex = static_cast<uint32_t>(indices.size());
+    glm::vec3 reedCol(0.11f, 0.26f, 0.06f);
+    glm::vec3 reedTip(0.22f, 0.34f, 0.09f);
+    glm::vec3 cattailBrown(0.28f, 0.14f, 0.06f);
+    for (int r = 0; r < 7; ++r) {
+        float ang = static_cast<float>(r) * 0.9f;
+        float rad = 0.22f + 0.14f * static_cast<float>(r % 3);
+        float rx = std::cos(ang) * rad;
+        float rz = std::sin(ang) * rad;
+        float tiltX = std::cos(ang) * 0.24f;
+        float tiltZ = std::sin(ang) * 0.24f;
+        float h = 1.6f + 0.25f * static_cast<float>(r % 4);
+        uint32_t rb = static_cast<uint32_t>(vertices.size());
+        glm::vec3 n = glm::normalize(glm::vec3(-std::sin(ang), 0.2f, std::cos(ang)));
+        float bw = 0.07f;
+        vertices.push_back({glm::vec3(rx - bw, -0.45f, rz), n, reedCol, glm::vec2(0.0f, 0.0f)});
+        vertices.push_back({glm::vec3(rx + bw, -0.45f, rz), n, reedCol, glm::vec2(1.0f, 0.0f)});
+        vertices.push_back({glm::vec3(rx + tiltX - bw * 0.3f, h, rz + tiltZ), n, reedTip, glm::vec2(0.0f, 1.0f)});
+        vertices.push_back({glm::vec3(rx + tiltX + bw * 0.3f, h, rz + tiltZ), n, reedTip, glm::vec2(1.0f, 1.0f)});
+        indices.push_back(rb + 0); indices.push_back(rb + 2); indices.push_back(rb + 1);
+        indices.push_back(rb + 1); indices.push_back(rb + 2); indices.push_back(rb + 3);
+        if (r < 3) {
+            addCone(h * 0.68f, h * 0.90f, 0.085f, rx + tiltX * 0.85f, rz + tiltZ * 0.85f, 5, cattailBrown, cattailBrown * 0.75f);
+        }
+    }
+    m_modelMeshes[10].indexCount = static_cast<uint32_t>(indices.size()) - m_modelMeshes[10].firstIndex;
+
+    // 11: Arctic Dwarf Birch / Tundra Shrub
+    m_modelMeshes[11].firstIndex = static_cast<uint32_t>(indices.size());
+    glm::vec3 shrubBark(0.24f, 0.19f, 0.15f);
+    glm::vec3 shrubLeafA(0.18f, 0.25f, 0.14f);
+    glm::vec3 shrubLeafB(0.32f, 0.31f, 0.19f);
+    addTapered(0.18f, 0.08f, -0.35f, 1.35f, 0.22f, 0.10f, 5, shrubBark);
+    addTapered(0.12f, 0.06f, 0.15f, 1.15f, -0.45f, -0.25f, 5, shrubBark);
+    addCone(0.75f, 1.65f, 0.95f, 0.22f, 0.10f, 7, shrubLeafA, shrubLeafB);
+    addCone(0.60f, 1.35f, 0.80f, -0.45f, -0.25f, 6, shrubLeafA * 0.9f, shrubLeafB);
+    m_modelMeshes[11].indexCount = static_cast<uint32_t>(indices.size()) - m_modelMeshes[11].firstIndex;
+
+    m_vertexCount = static_cast<uint32_t>(vertices.size());
     size_t vSize = sizeof(FoliageVertex) * vertices.size();
-    m_vertexBuffer = device.createBuffer(vSize, rhi::BufferUsage::Vertex | rhi::BufferUsage::TransferDst, rhi::MemoryUsage::GpuOnly);
+    m_vertexBuffer = device.createBuffer(
+        vSize,
+        rhi::BufferUsage::Vertex | rhi::BufferUsage::TransferDst | rhi::BufferUsage::AccelerationStructureInput,
+        rhi::MemoryUsage::GpuOnly
+    );
     device.uploadBuffer(*m_vertexBuffer, vertices.data(), vSize);
 
     size_t iSize = sizeof(uint32_t) * indices.size();
-    m_indexBuffer = device.createBuffer(iSize, rhi::BufferUsage::Index | rhi::BufferUsage::TransferDst, rhi::MemoryUsage::GpuOnly);
+    m_indexBuffer = device.createBuffer(
+        iSize,
+        rhi::BufferUsage::Index | rhi::BufferUsage::TransferDst | rhi::BufferUsage::AccelerationStructureInput,
+        rhi::MemoryUsage::GpuOnly
+    );
     device.uploadBuffer(*m_indexBuffer, indices.data(), iSize);
 }
 
@@ -223,7 +331,8 @@ void FoliageRenderer::createPipeline(rhi::RHIDevice& device) {
         {1, 0, rhi::Format::RGB32F, static_cast<uint32_t>(offsetof(FoliageVertex, normal))},
         {2, 0, rhi::Format::RGB32F, static_cast<uint32_t>(offsetof(FoliageVertex, color))},
         {3, 1, rhi::Format::RGBA32F, static_cast<uint32_t>(offsetof(FoliageInstance, posScale))},
-        {4, 1, rhi::Format::RGBA32F, static_cast<uint32_t>(offsetof(FoliageInstance, params))}
+        {4, 1, rhi::Format::RGBA32F, static_cast<uint32_t>(offsetof(FoliageInstance, params))},
+        {5, 0, rhi::Format::RG32F, static_cast<uint32_t>(offsetof(FoliageVertex, uv))}
     };
     desc.cullMode = rhi::CullMode::None;
     desc.depthTestEnable = true;
@@ -231,11 +340,13 @@ void FoliageRenderer::createPipeline(rhi::RHIDevice& device) {
     desc.depthCompareOp = rhi::CompareOp::LessOrEqual;
     desc.blendEnable = false;
     desc.colorFormat = rhi::Format::RGBA16F;
+    desc.colorAttachmentCount = 3;
+    desc.colorFormats = {rhi::Format::RGBA16F, rhi::Format::RG16F, rhi::Format::R8_UNORM};
     desc.depthFormat = rhi::Format::D32F;
     desc.hasDepth = true;
     desc.usesUniformBuffer = true;
     desc.usesStorageBuffer = false;
-    desc.numSampledTextures = 2; // ShadowAtlas, SkyViewLUT
+    desc.numSampledTextures = 4; // ShadowAtlas, SkyViewLUT, MaterialAlbedo, MaterialNormalORM
 
     m_pipeline = device.createGraphicsPipeline(desc);
 }
@@ -251,6 +362,7 @@ glm::vec3 FoliageRenderer::sampleExactNormal(glm::vec2 worldPos, const TerrainCo
 void FoliageRenderer::generateScatterForChunk(
     glm::vec2 chunkOrigin,
     const TerrainConfig& config,
+    const StructureHintFn& structureHintFn,
     std::vector<FoliageInstance>& outInstances
 ) {
     if (!config.showFoliage || config.foliageDensity <= 0.001f) return;
@@ -263,153 +375,226 @@ void FoliageRenderer::generateScatterForChunk(
     std::uniform_real_distribution<float> distVar(-0.25f, 0.25f);
     std::uniform_real_distribution<float> distProb(0.0f, 1.0f);
 
-    int numCandidates = static_cast<int>(50.0f * config.foliageDensity);
+    uint32_t centerBiome = TerrainNoiseCPU::sampleEffectiveBiome(chunkOrigin + glm::vec2(CHUNK_SIZE * 0.5f), config);
+    float biomeDensityMul = 1.0f;
+    if (centerBiome == 1u || centerBiome == 5u || centerBiome == 8u) biomeDensityMul = 1.25f;
+    else if (centerBiome == 3u || centerBiome == 7u) biomeDensityMul = 1.15f;
+    else if (centerBiome == 2u || centerBiome == 6u) biomeDensityMul = 0.72f;
+
+    int numCandidates = static_cast<int>(54.0f * config.foliageDensity * biomeDensityMul);
 
     for (int i = 0; i < numCandidates; ++i) {
         float localX = distOffset(gen);
         float localZ = distOffset(gen);
         glm::vec2 worldXZ = chunkOrigin + glm::vec2(localX, localZ);
 
-        float height = sampleExactHeight(worldXZ, config);
-
-        if (height < config.waterHeight + 0.5f) {
-            continue;
+        FoliageSiteHint siteHint{};
+        if (structureHintFn) {
+            siteHint = structureHintFn(worldXZ);
+            if (siteHint.blocked) {
+                continue;
+            }
+            if (siteHint.preferredZone == 2) {
+                // Orchard row layout on 8m grid
+                worldXZ = glm::round(worldXZ / 8.0f) * 8.0f;
+                if (structureHintFn(worldXZ).blocked) continue;
+            }
         }
 
+        float height = sampleExactHeight(worldXZ, config);
         glm::vec3 normal = sampleExactNormal(worldXZ, config, height);
         float slope = 1.0f - glm::clamp(normal.y, 0.0f, 1.0f);
-
-        float relH = (height - config.waterHeight) / config.amplitude;
-
+        float relH = (height - config.waterHeight) / std::max(config.amplitude, 1.0f);
         uint32_t effectiveBiome = TerrainNoiseCPU::sampleEffectiveBiome(worldXZ, config);
+
+        bool nearWetlandBand = (height >= config.waterHeight - 0.35f && height <= config.waterHeight + 2.4f && slope < 0.28f);
+        if (!nearWetlandBand && height < config.waterHeight + 0.45f) {
+            continue;
+        }
+        if (siteHint.preferredZone != 3 && height < config.waterHeight + 0.45f && effectiveBiome != 3u && effectiveBiome != 8u && effectiveBiome != 1u) {
+            continue;
+        }
 
         uint32_t objType = 0;
         float prob = distProb(gen);
         float scale = distScale(gen);
         float autumnFlag = 0.0f;
 
-        if (effectiveBiome == 0u) {
-
-            if (relH > 0.70f) {
-                objType = 4;
-                if (prob < 0.60f) continue;
-            } else if (slope > 0.45f) {
-                objType = 4;
-                if (prob < 0.50f) continue;
-            } else if (relH < 0.25f && prob < 0.35f) {
-                objType = 6;
-                scale *= 1.3f;
+        if (siteHint.preferredZone == 2) {
+            // Structured orchard tree rows
+            if (slope > 0.32f || height < config.waterHeight + 0.6f) continue;
+            objType = (effectiveBiome == 3u) ? 2u : 1u;
+            scale = 0.92f + 0.16f * prob;
+            if (effectiveBiome == 7u) autumnFlag = 1.0f;
+        } else if (siteHint.preferredZone == 3 || (nearWetlandBand && prob < 0.55f && slope < 0.20f)) {
+            // Wetland & shoreline ecological band: reeds + mangroves
+            if (effectiveBiome == 6u) {
+                if (prob > 0.25f) continue;
+                objType = 10u; // Sparse cold sedge/reeds
+                scale *= 0.85f;
+            } else if (effectiveBiome == 2u) {
+                objType = (prob < 0.22f) ? 2u : 10u; // Canyon oasis palm + reeds
             } else {
-                objType = 0;
-                if (prob < 0.25f) objType = 4;
+                objType = (prob < 0.26f) ? 8u : 10u; // Mangrove/willow + cattail reeds
+                scale *= (objType == 8u) ? 1.05f : 1.15f;
             }
-
-        } else if (effectiveBiome == 1u) {
-
-            if (slope > 0.50f) {
-                objType = 4;
+        } else if (siteHint.preferredZone == 1) {
+            // Dense forest structure zone: tall trees + lush ferns understory
+            if (slope > 0.48f) continue;
+            if (effectiveBiome == 3u) {
+                objType = (prob < 0.55f) ? 2u : 9u;
+            } else if (effectiveBiome == 8u) {
+                objType = (prob < 0.50f) ? 7u : ((prob < 0.78f) ? 1u : 9u);
+            } else if (effectiveBiome == 0u || effectiveBiome == 5u || effectiveBiome == 6u) {
+                objType = (prob < 0.68f) ? 0u : 9u;
+            } else {
+                objType = (prob < 0.58f) ? 1u : 9u;
+                if (effectiveBiome == 7u) autumnFlag = 1.0f;
+            }
+            scale *= 1.12f;
+        } else if (effectiveBiome == 0u) { // Mountains
+            if (relH > 0.70f) {
+                objType = 4u;
                 if (prob < 0.60f) continue;
-            } else if (prob < 0.40f) {
-                objType = 1;
-            } else if (prob < 0.85f) {
-                objType = 6;
+            } else if (relH > 0.52f) {
+                objType = (prob < 0.45f) ? 11u : 4u; // Alpine timberline shrubs + granite boulders
+                if (prob > 0.75f) continue;
+            } else if (slope > 0.45f) {
+                objType = 4u;
+                if (prob < 0.50f) continue;
+            } else if (relH < 0.25f && prob < 0.38f) {
+                objType = (prob < 0.18f) ? 9u : 6u; // Valley ferns & grass
+                scale *= 1.25f;
+            } else {
+                objType = (prob < 0.22f) ? 4u : 0u;
+            }
+        } else if (effectiveBiome == 1u) { // Rolling Hills
+            if (slope > 0.50f) {
+                objType = 4u;
+                if (prob < 0.60f) continue;
+            } else if (prob < 0.36f) {
+                objType = 1u; // Broadleaf Oak
+            } else if (prob < 0.56f) {
+                objType = 9u; // Forest fern / shrub
+                scale *= 1.15f;
+            } else if (prob < 0.88f) {
+                objType = 6u; // Meadow grass
                 scale *= 1.35f;
             } else {
-                objType = 4;
+                objType = 4u;
                 scale *= 0.75f;
             }
-
-        } else if (effectiveBiome == 2u) {
-
+        } else if (effectiveBiome == 2u) { // Deep Canyons / Desert
             if (slope > 0.40f) {
-                objType = 5;
+                objType = 5u;
                 if (prob < 0.50f) continue;
-            } else if (prob < 0.45f) {
-                objType = 3;
+            } else if (prob < 0.40f) {
+                objType = 3u; // Saguaro Cactus
                 scale *= 1.15f;
-            } else if (prob < 0.80f) {
-                objType = 5;
+            } else if (prob < 0.62f) {
+                objType = 11u; // Hardy dry desert scrub
+                scale *= 0.85f;
+            } else if (prob < 0.84f) {
+                objType = 5u; // Red sandstone boulder
             } else {
                 continue;
             }
-
-        } else if (effectiveBiome == 3u) {
+        } else if (effectiveBiome == 3u) { // Tropical Islands
             if (slope > 0.42f) {
                 continue;
-            } else if (relH >= 0.04f && prob < 0.55f) {
-                objType = 2;
+            } else if (relH >= 0.04f && prob < 0.44f) {
+                objType = 2u; // Coastal Palm
                 scale *= 1.25f;
-            } else if (relH >= 0.14f && slope <= 0.35f && prob < 0.80f) {
-                objType = 6;
-                scale *= 1.4f;
+            } else if (relH >= 0.16f && prob < 0.62f) {
+                objType = 1u; // Inland Tropical Canopy
+                scale *= 1.12f;
+            } else if (relH >= 0.10f && prob < 0.88f) {
+                objType = (prob < 0.74f) ? 9u : 6u; // Tropical ferns & grass
+                scale *= 1.25f;
             } else {
                 continue;
             }
         } else if (effectiveBiome == 5u) { // Alpine Emerald Valley
             if (relH > 0.52f || slope > 0.46f) {
-                objType = 4;
-                if (prob < 0.65f) continue;
-            } else if (prob < 0.48f) {
-                objType = 0; // Pine
+                objType = (prob < 0.30f) ? 11u : 4u;
+                if (prob < 0.62f && objType == 4u) continue;
+            } else if (prob < 0.44f) {
+                objType = 0u; // Pine
                 scale *= 1.12f;
-            } else if (prob < 0.85f) {
-                objType = 6; // Valley grass
+            } else if (prob < 0.62f) {
+                objType = 9u; // Understory fern
+                scale *= 1.15f;
+            } else if (prob < 0.88f) {
+                objType = 6u; // Valley grass
                 scale *= 1.35f;
             } else {
-                objType = 4;
+                objType = 4u;
             }
         } else if (effectiveBiome == 6u) { // Arctic Tundra
             if (slope > 0.45f) {
-                objType = 4;
+                objType = 4u;
                 if (prob < 0.55f) continue;
-            } else if (relH < 0.35f && prob < 0.25f) {
-                objType = 0;
+            } else if (relH < 0.34f && prob < 0.24f) {
+                objType = 0u; // Stunted frost pine
                 scale *= 0.85f;
-            } else if (prob < 0.60f) {
-                objType = 4;
+            } else if (prob < 0.56f) {
+                objType = 11u; // Arctic dwarf birch / tundra shrub
+                scale *= 1.05f;
+            } else if (prob < 0.78f) {
+                objType = 4u;
                 scale *= 0.80f;
             } else {
                 continue;
             }
         } else if (effectiveBiome == 7u) { // Autumn Highlands
             if (slope > 0.46f || relH > 0.68f) {
-                objType = 4;
+                objType = 4u;
                 if (prob < 0.55f) continue;
-            } else if (prob < 0.44f) {
-                objType = 1; // Autumn Broadleaf Oak
+            } else if (prob < 0.40f) {
+                objType = 1u; // Autumn Broadleaf Oak
                 autumnFlag = 1.0f;
                 scale *= 1.10f;
-            } else if (prob < 0.56f) {
-                objType = 0; // Evergreen Pine contrast
-            } else if (prob < 0.88f) {
-                objType = 6; // Heather/grass
+            } else if (prob < 0.52f) {
+                objType = 0u; // Evergreen Pine contrast
+            } else if (prob < 0.68f) {
+                objType = 11u; // Highland scrub
+                autumnFlag = 1.0f;
+            } else if (prob < 0.90f) {
+                objType = 6u; // Heather/grass
                 autumnFlag = 1.0f;
                 scale *= 1.30f;
             } else {
-                objType = 4;
+                objType = 4u;
                 scale *= 0.85f;
             }
         } else { // Karst Peaks & Bamboo (8u)
-            if (slope > 0.44f || relH > 0.40f) {
-                if (prob < 0.72f) continue;
-                objType = 4;
+            if (slope > 0.44f || relH > 0.42f) {
+                if (prob < 0.70f) continue;
+                objType = 4u;
                 scale *= 0.85f;
-            } else if (prob < 0.45f) {
-                objType = 7; // Bamboo Cluster
+            } else if (prob < 0.42f) {
+                objType = 7u; // Bamboo Cluster
                 scale *= 1.10f;
-            } else if (prob < 0.60f) {
-                objType = 1; // Broadleaf
-            } else if (prob < 0.88f) {
-                objType = 6;
+            } else if (prob < 0.58f) {
+                objType = 1u; // Broadleaf
+            } else if (prob < 0.76f) {
+                objType = 9u; // Jungle fern understory
+                scale *= 1.15f;
+            } else if (prob < 0.92f) {
+                objType = 6u;
                 scale *= 1.35f;
             } else {
-                objType = 4;
+                objType = 4u;
             }
         }
 
-        FoliageInstance inst{};
+        if (siteHint.preferredZone == 4 && prob < 0.50f && (objType == 4u || objType == 5u)) {
+            scale *= 1.1f; // Weathered ruins rubble accents
+        }
 
-        inst.posScale = glm::vec4(worldXZ.x, height - 0.15f, worldXZ.y, scale);
+        FoliageInstance inst{};
+        float ySink = (objType == 8u || objType == 10u) ? 0.05f : 0.15f;
+        inst.posScale = glm::vec4(worldXZ.x, height - ySink, worldXZ.y, scale);
         inst.params = glm::vec4(distRot(gen), static_cast<float>(objType), distVar(gen), autumnFlag);
         outInstances.push_back(inst);
     }
@@ -417,7 +602,8 @@ void FoliageRenderer::generateScatterForChunk(
 
 void FoliageRenderer::updateInstances(
     const std::vector<glm::vec2>& chunkOrigins,
-    const TerrainConfig& config
+    const TerrainConfig& config,
+    const StructureHintFn& structureHintFn
 ) {
     for (size_t i = 0; i < NUM_MODELS; ++i) {
         m_instancesByType[i].clear();
@@ -425,7 +611,8 @@ void FoliageRenderer::updateInstances(
 
     ScatterKey scatterKey{
         config.seed, config.presetType, config.waterHeight, config.foliageDensity,
-        config.showFoliage, config.amplitude, config.frequency, config.warpStrength, config.mountainPower
+        config.showFoliage, config.showStructures, config.structureDensity, config.structureCategoryMask,
+        config.amplitude, config.frequency, config.warpStrength, config.mountainPower
     };
     if (!(scatterKey == m_cachedScatterKey)) {
         m_chunkCache.clear();
@@ -453,7 +640,7 @@ void FoliageRenderer::updateInstances(
         auto it = m_chunkCache.find(key);
         if (it == m_chunkCache.end()) {
             std::vector<FoliageInstance> chunkInstances;
-            generateScatterForChunk(origin, config, chunkInstances);
+            generateScatterForChunk(origin, config, structureHintFn, chunkInstances);
             it = m_chunkCache.emplace(key, std::move(chunkInstances)).first;
         }
         for (const auto& inst : it->second) {
@@ -515,6 +702,10 @@ void FoliageRenderer::recordRenderCommands(const FrameContext& frame) {
     }
     if (frame.atmosphere) {
         cmd.bindTexture(1, frame.atmosphere->getSkyViewLUT(), frame.atmosphere->getLinearSampler());
+    }
+    if (frame.materials) {
+        cmd.bindTexture(2, frame.materials->getAlbedoHeightArray(), frame.materials->getMaterialSampler());
+        cmd.bindTexture(3, frame.materials->getNormalORMArray(), frame.materials->getMaterialSampler());
     }
     cmd.bindIndexBuffer(*m_indexBuffer);
     cmd.bindVertexBuffer(0, *m_vertexBuffer);

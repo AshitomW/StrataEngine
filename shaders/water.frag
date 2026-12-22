@@ -7,6 +7,8 @@ layout(location = 3) in float inFoamFactor;
 layout(location = 4) in vec3 inUndisplacedPos;
 
 layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec2 outMotion;
+layout(location = 2) out float outReactive;
 
 layout(set = 0, binding = 0) uniform GlobalUBO {
     mat4 viewProj;
@@ -29,6 +31,11 @@ layout(set = 0, binding = 0) uniform GlobalUBO {
     vec4 weatherParams;
     vec4 weatherParams2;
     vec4 tracingParams;
+    vec4 materialParams;
+    mat4 prevViewProj;
+    mat4 unjitteredViewProj;
+    mat4 prevUnjitteredViewProj;
+    vec4 jitterParams;
 } ubo;
 
 layout(set = 2, binding = 0) uniform sampler2D uWaveDispFoam;
@@ -38,6 +45,7 @@ layout(set = 2, binding = 3) uniform sampler2D uShadowAtlas;
 layout(set = 2, binding = 4) uniform sampler2D uSkyViewLUT;
 layout(set = 2, binding = 5) uniform sampler2D uOpaqueColor;
 layout(set = 2, binding = 6) uniform sampler2D uOpaqueDepth;
+layout(set = 2, binding = 7) uniform sampler2D uRTWaterRefl;
 
 layout(push_constant) uniform WaterPC {
     vec4 waterParams1; // x: waterHeight, y: waveAmplitude, z: waveSpeed, w: time
@@ -265,9 +273,11 @@ void main() {
     vec3 R = reflect(-V, faceN);
     vec3 reflDir = normalize(vec3(R.x, max(R.y, 0.01), R.z));
     vec3 skyRefl = texture(uSkyViewLUT, dirToSkyViewUV(reflDir)).rgb;
+    vec4 rtRefl = texture(uRTWaterRefl, screenUV);
+    vec3 fallbackRefl = mix(skyRefl, rtRefl.rgb, rtRefl.a);
     float ssrConf = 0.0;
     vec3 ssrCol = traceSSR(inWorldPos, reflDir, ssrConf);
-    vec3 envRefl = mix(skyRefl, ssrCol, ssrConf);
+    vec3 envRefl = mix(fallbackRefl, ssrCol, ssrConf);
     float sunReflDot = max(dot(R, L), 0.0);
     float sunGlint = pow(sunReflDot, 380.0) * 8.0 + pow(sunReflDot, 42.0) * 0.55;
     vec3 reflectionColor = envRefl + ubo.sunColor.rgb * sunGlint * sunIntensity * 0.75 * mix(0.15, 1.0, shadow);
@@ -341,4 +351,11 @@ void main() {
     float shoreAlpha = smoothstep(0.0, 0.16, waterDepth);
     float alpha = mix(shoreAlpha, 1.0, fogFactor);
     outColor = vec4(max(finalColor, vec3(0.0)), alpha);
+
+    vec4 currClip = ubo.unjitteredViewProj * vec4(inWorldPos, 1.0);
+    vec4 prevClip = ubo.prevUnjitteredViewProj * vec4(inWorldPos, 1.0);
+    vec2 currUV = (currClip.xy / max(currClip.w, 1e-5)) * 0.5 + 0.5;
+    vec2 prevUV = (prevClip.xy / max(prevClip.w, 1e-5)) * 0.5 + 0.5;
+    outMotion = currUV - prevUV;
+    outReactive = 0.85;
 }

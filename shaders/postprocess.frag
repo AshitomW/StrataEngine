@@ -24,6 +24,11 @@ layout(set = 0, binding = 0) uniform GlobalUBO {
     vec4 weatherParams;
     vec4 weatherParams2;
     vec4 tracingParams;
+    vec4 materialParams;
+    mat4 prevViewProj;
+    mat4 unjitteredViewProj;
+    mat4 prevUnjitteredViewProj;
+    vec4 jitterParams;
 } ubo;
 
 layout(set = 2, binding = 0) uniform sampler2D uHdrColor;
@@ -31,6 +36,8 @@ layout(set = 2, binding = 1) uniform sampler2D uBloomTex;
 layout(set = 2, binding = 2) uniform sampler2D uAoTex;
 layout(set = 2, binding = 3) uniform sampler2D uSceneDepth;
 layout(set = 2, binding = 4) uniform sampler2D uGodRaysTex;
+layout(set = 2, binding = 5) uniform sampler2D uRTShadowTex;
+layout(set = 2, binding = 6) uniform sampler2D uRTGITex;
 
 vec3 agxDefaultContrastApprox(vec3 x) {
     vec3 x2 = x * x;
@@ -96,6 +103,29 @@ void main() {
     float depth = texture(uSceneDepth, sampleUV).r;
     float ao = (depth < 0.9999) ? mix(1.0, texture(uAoTex, sampleUV).r, clamp(ubo.shadowParams.z, 0.0, 1.0)) : 1.0;
     vec3 godRays = texture(uGodRaysTex, sampleUV).rgb * max(ubo.tracingParams.y, 0.0);
+    float rtShadow = texture(uRTShadowTex, sampleUV).r;
+    vec3 rtGI = texture(uRTGITex, sampleUV).rgb;
+
+    if (depth < 0.9999 && !underwater) {
+        vec2 ndcS = sampleUV * 2.0 - 1.0;
+        vec4 vpS = ubo.invProj * vec4(ndcS, depth, 1.0);
+        float vDist = length(vpS.xyz / max(vpS.w, 1e-5));
+
+        float maxDist = max(ubo.biomeParams.w, 150.0);
+        float fogMult = max(ubo.weatherParams2.y, 0.5);
+        float distFactor = clamp((vDist / maxDist) * fogMult, 0.0, 1.0);
+        float expFog = 1.0 - exp(-pow(distFactor * 1.7, 2.0));
+        float edgeFade = smoothstep(0.70, 0.94, clamp(vDist / maxDist, 0.0, 1.0));
+        float distFog = clamp(max(expFog, edgeFade), 0.0, 1.0);
+        float fogVis = pow(1.0 - distFog, 1.5);
+        float rtRangeFade = 1.0 - smoothstep(maxDist * 0.55, maxDist * 0.82, vDist);
+
+        float csmBlend = (ubo.shadowParams.x <= 0.001)
+            ? 1.0
+            : smoothstep(ubo.cascadeSplits.y, ubo.cascadeSplits.z, vDist);
+        hdr *= mix(1.0, mix(0.58, 1.0, rtShadow), csmBlend * fogVis * rtRangeFade);
+        hdr += rtGI * fogVis;
+    }
 
     hdr = hdr * ao + godRays;
 

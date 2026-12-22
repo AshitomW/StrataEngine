@@ -1,0 +1,31 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uSrcTex;
+layout(set = 0, binding = 1, r16f) uniform writeonly image2D outLuma;
+
+layout(push_constant) uniform LumaPC {
+    vec4 params; // x: mode (0 = RGB->Luma, 1 = Luma downsample)
+} pc;
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(outLuma);
+    if (gid.x >= size.x || gid.y >= size.y) return;
+
+    vec2 uv = (vec2(gid) + 0.5) / vec2(size);
+    if (pc.params.x < 0.5) {
+        vec3 col = textureLod(uSrcTex, uv, 0.0).rgb;
+        float luma = dot(col, vec3(0.299, 0.587, 0.114));
+        imageStore(outLuma, gid, vec4(luma, 0.0, 0.0, 1.0));
+    } else {
+        vec2 texel = 0.5 / vec2(size);
+        float a = textureLod(uSrcTex, uv + vec2(-texel.x, -texel.y), 0.0).r;
+        float b = textureLod(uSrcTex, uv + vec2( texel.x, -texel.y), 0.0).r;
+        float c = textureLod(uSrcTex, uv + vec2(-texel.x,  texel.y), 0.0).r;
+        float d = textureLod(uSrcTex, uv + vec2( texel.x,  texel.y), 0.0).r;
+        imageStore(outLuma, gid, vec4(0.25 * (a + b + c + d), 0.0, 0.0, 1.0));
+    }
+}
+

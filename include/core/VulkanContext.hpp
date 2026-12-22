@@ -56,6 +56,14 @@ public:
     const QueueFamilyIndices& getQueueFamilies() const { return m_queueIndices; }
     const std::string& getDeviceName() const { return m_deviceName; }
     float getTimestampPeriod() const { return m_timestampPeriod; }
+    bool supportsHardwareRayTracing() const { return m_rayTracingSupported; }
+
+    PFN_vkGetBufferDeviceAddressKHR vkGetBufferDeviceAddressKHR = nullptr;
+    PFN_vkCreateAccelerationStructureKHR vkCreateAccelerationStructureKHR = nullptr;
+    PFN_vkDestroyAccelerationStructureKHR vkDestroyAccelerationStructureKHR = nullptr;
+    PFN_vkGetAccelerationStructureBuildSizesKHR vkGetAccelerationStructureBuildSizesKHR = nullptr;
+    PFN_vkCmdBuildAccelerationStructuresKHR vkCmdBuildAccelerationStructuresKHR = nullptr;
+    PFN_vkGetAccelerationStructureDeviceAddressKHR vkGetAccelerationStructureDeviceAddressKHR = nullptr;
 
     uint32_t findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) const;
     VkFormat findSupportedFormat(const std::vector<VkFormat>& candidates, VkImageTiling tiling, VkFormatFeatureFlags features) const;
@@ -90,6 +98,7 @@ private:
     VkCommandPool m_commandPool = VK_NULL_HANDLE;
     VmaAllocator m_allocator = VK_NULL_HANDLE;
     bool m_portabilitySubsetSupported = false;
+    bool m_rayTracingSupported = false;
     std::string m_deviceName = "Unknown Vulkan GPU";
     float m_timestampPeriod = 1.0f;
 };

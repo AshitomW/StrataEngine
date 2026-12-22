@@ -26,9 +26,14 @@ public:
 
     bool needsRegeneration() const { return m_needsRegeneration; }
     void setRegenerated() { m_needsRegeneration = false; }
-    void markDirty() { m_needsRegeneration = true; }
+    void markDirty() { m_needsRegeneration = true; m_rtDirty = true; }
 
     const rhi::RHIBuffer& getSSBOBuffer() const { return *m_ssboBuffer; }
+    const rhi::RHIBuffer* getRTVertexBuffer() const { return m_rtVertexBuffer.get(); }
+    rhi::RHIBottomLevelAS* getBLAS() const { return m_blas.get(); }
+    void setBLAS(std::unique_ptr<rhi::RHIBottomLevelAS> blas) { m_blas = std::move(blas); }
+    bool isRTDirty() const { return m_rtDirty; }
+    void setRTBuilt() { m_rtDirty = false; }
 
     float getDistanceTo(const glm::vec3& pos) const;
 
@@ -39,6 +44,9 @@ private:
 
     uint32_t m_lod = 0;
     bool m_needsRegeneration = true;
+    bool m_rtDirty = true;
 
     std::unique_ptr<rhi::RHIBuffer> m_ssboBuffer;
+    std::unique_ptr<rhi::RHIBuffer> m_rtVertexBuffer;
+    std::unique_ptr<rhi::RHIBottomLevelAS> m_blas;
 };

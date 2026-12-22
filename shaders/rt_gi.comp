@@ -1,0 +1,110 @@
+#version 460
+#extension GL_EXT_ray_query : require
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer RTParamsBuffer {
+    mat4 invViewProj;
+    vec4 cameraPos; // xyz, w: waterHeight
+    vec4 sunDir;    // xyz, w: frameIndex
+    vec4 sunColor;  // rgb, w: sunIntensity
+    vec4 params0;   // x: rtShadowsOn, y: rtWaterOn, z: rtGIOn, w: giIntensity
+} rt;
+
+layout(set = 0, binding = 1) uniform sampler2D uDepthTex;
+layout(set = 0, binding = 2) uniform sampler2D uSkyViewLUT;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D outGI;
+layout(set = 0, binding = 4) uniform accelerationStructureEXT uTLAS;
+
+const float PI = 3.14159265359;
+
+vec2 dirToSkyViewUV(vec3 dir) {
+    float azimuth = atan(dir.z, dir.x);
+    float u = azimuth / (2.0 * PI) + 0.5;
+    float lat = asin(clamp(dir.y, -1.0, 1.0));
+    float v = 0.5 + 0.5 * sign(lat) * sqrt(abs(lat) / (PI * 0.5));
+    return vec2(u, clamp(v, 0.002, 0.998));
+}
+
+float interleavedGradientNoise(vec2 pos) {
+    vec3 magic = vec3(0.06711056, 0.00583715, 52.9829189);
+    return fract(magic.z * fract(dot(pos, magic.xy)));
+}
+
+vec3 reconstructWorldPos(vec2 uv, float depth) {
+    vec2 ndc = uv * 2.0 - 1.0;
+    vec4 wp = rt.invViewProj * vec4(ndc, depth, 1.0);
+    return wp.xyz / max(wp.w, 1e-5);
+}
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(outGI);
+    if (gid.x >= size.x || gid.y >= size.y) return;
+
+    if (rt.params0.z < 0.5) {
+        imageStore(outGI, gid, vec4(0.0));
+        return;
+    }
+
+    vec2 uv = (vec2(gid) + 0.5) / vec2(size);
+    float depth = textureLod(uDepthTex, uv, 0.0).r;
+    if (depth >= 0.9999) {
+        imageStore(outGI, gid, vec4(0.0));
+        return;
+    }
+
+    vec3 worldPos = reconstructWorldPos(uv, depth);
+    vec2 depthTexel = 1.0 / vec2(textureSize(uDepthTex, 0));
+    float dL = textureLod(uDepthTex, clamp(uv - vec2(depthTexel.x, 0.0), vec2(0.001), vec2(0.999)), 0.0).r;
+    float dR = textureLod(uDepthTex, clamp(uv + vec2(depthTexel.x, 0.0), vec2(0.001), vec2(0.999)), 0.0).r;
+    float dD = textureLod(uDepthTex, clamp(uv - vec2(0.0, depthTexel.y), vec2(0.001), vec2(0.999)), 0.0).r;
+    float dU = textureLod(uDepthTex, clamp(uv + vec2(0.0, depthTexel.y), vec2(0.001), vec2(0.999)), 0.0).r;
+
+    vec3 pL = reconstructWorldPos(uv - vec2(depthTexel.x, 0.0), min(dL, 0.9999));
+    vec3 pR = reconstructWorldPos(uv + vec2(depthTexel.x, 0.0), min(dR, 0.9999));
+    vec3 pD = reconstructWorldPos(uv - vec2(0.0, depthTexel.y), min(dD, 0.9999));
+    vec3 pU = reconstructWorldPos(uv + vec2(0.0, depthTexel.y), min(dU, 0.9999));
+
+    vec3 ddx = (abs(dR - depth) < abs(depth - dL)) ? (pR - worldPos) : (worldPos - pL);
+    vec3 ddy = (abs(dU - depth) < abs(depth - dD)) ? (pU - worldPos) : (worldPos - pD);
+    vec3 crossN = cross(ddx, ddy);
+    float crossLen = length(crossN);
+    vec3 N = (crossLen > 1e-6) ? (crossN / crossLen) : vec3(0.0, 1.0, 0.0);
+    if (dot(N, rt.cameraPos.xyz - worldPos) < 0.0) N = -N;
+
+    vec3 upRef = (abs(N.y) < 0.99) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    vec3 T = normalize(cross(upRef, N));
+    vec3 B = cross(N, T);
+
+    float u1 = interleavedGradientNoise(vec2(gid) + rt.sunDir.w * 5.71);
+    float u2 = interleavedGradientNoise(vec2(gid.yx) + rt.sunDir.w * 9.31 + 17.0);
+    float phi = u1 * 2.0 * PI;
+    float cosTheta = sqrt(max(0.0, 1.0 - u2));
+    float sinTheta = sqrt(u2);
+    vec3 dir = normalize(T * (cos(phi) * sinTheta) + B * (sin(phi) * sinTheta) + N * cosTheta);
+
+    vec3 origin = worldPos + N * 0.35;
+    rayQueryEXT rq;
+    rayQueryInitializeEXT(
+        rq, uTLAS,
+        gl_RayFlagsOpaqueEXT,
+        0xFF, origin, 0.05, dir, 120.0
+    );
+    while (rayQueryProceedEXT(rq)) {}
+
+    vec3 bounce = vec3(0.0);
+    if (rayQueryGetIntersectionTypeEXT(rq, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
+        float hitT = rayQueryGetIntersectionTEXT(rq, true);
+        vec3 hitPos = origin + dir * hitT;
+        float relH = clamp((hitPos.y - rt.cameraPos.w) / 90.0, 0.0, 1.0);
+        vec3 bounceAlbedo = mix(vec3(0.18, 0.25, 0.12), vec3(0.45, 0.36, 0.28), smoothstep(0.2, 0.7, relH));
+        vec3 sunCol = rt.sunColor.rgb * rt.sunColor.w;
+        float sunVis = max(rt.sunDir.y, 0.05);
+        float atten = 1.0 - smoothstep(15.0, 120.0, hitT);
+        bounce = bounceAlbedo * sunCol * sunVis * atten * 0.35;
+    }
+
+    imageStore(outGI, gid, vec4(bounce * rt.params0.w, 1.0));
+}
+

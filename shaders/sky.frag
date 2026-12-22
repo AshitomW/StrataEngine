@@ -2,6 +2,8 @@
 
 layout(location = 0) in vec2 inUV;
 layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec2 outMotion;
+layout(location = 2) out float outReactive;
 
 layout(set = 0, binding = 0) uniform GlobalUBO {
     mat4 viewProj;
@@ -24,6 +26,11 @@ layout(set = 0, binding = 0) uniform GlobalUBO {
     vec4 weatherParams;
     vec4 weatherParams2;
     vec4 tracingParams;
+    vec4 materialParams;
+    mat4 prevViewProj;
+    mat4 unjitteredViewProj;
+    mat4 prevUnjitteredViewProj;
+    vec4 jitterParams;
 } ubo;
 
 layout(set = 2, binding = 0) uniform sampler2D uSkyViewLUT;
@@ -190,4 +197,11 @@ void main() {
     skyColor += vec3(0.55, 0.68, 0.95) * lightning * 1.4;
 
     outColor = vec4(max(skyColor, vec3(0.0)), 1.0);
+
+    vec4 currSkyClip = ubo.unjitteredViewProj * vec4(rayDir, 0.0);
+    vec4 prevSkyClip = ubo.prevUnjitteredViewProj * vec4(rayDir, 0.0);
+    vec2 currSkyUV = (currSkyClip.xy / max(abs(currSkyClip.w), 1e-5)) * 0.5 + 0.5;
+    vec2 prevSkyUV = (prevSkyClip.xy / max(abs(prevSkyClip.w), 1e-5)) * 0.5 + 0.5;
+    outMotion = currSkyUV - prevSkyUV;
+    outReactive = (coverage > 0.05) ? 0.30 : 0.0;
 }

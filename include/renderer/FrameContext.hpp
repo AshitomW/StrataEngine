@@ -6,6 +6,7 @@
 
 class AtmosphereRenderer;
 class ShadowRenderer;
+class MaterialLibrary;
 
 struct FrameContext {
     rhi::RHICommandList* cmd = nullptr;
@@ -13,8 +14,10 @@ struct FrameContext {
     const rhi::RHIBuffer* globalUBO = nullptr;
     const AtmosphereRenderer* atmosphere = nullptr;
     const ShadowRenderer* shadows = nullptr;
+    const MaterialLibrary* materials = nullptr;
     const rhi::RHITexture* opaqueColor = nullptr;
     const rhi::RHITexture* opaqueDepth = nullptr;
+    const rhi::RHITexture* rtWaterRefl = nullptr;
     const Camera* camera = nullptr;
     const TerrainConfig* config = nullptr;
     float time = 0.0f;

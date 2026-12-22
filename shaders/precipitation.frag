@@ -5,6 +5,8 @@ layout(location = 1) in float inAlpha;
 layout(location = 2) flat in uint inType;
 
 layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec2 outMotion;
+layout(location = 2) out float outReactive;
 
 layout(set = 0, binding = 0) uniform GlobalUBO {
     mat4 viewProj;
@@ -27,6 +29,11 @@ layout(set = 0, binding = 0) uniform GlobalUBO {
     vec4 weatherParams;
     vec4 weatherParams2;
     vec4 tracingParams;
+    vec4 materialParams;
+    mat4 prevViewProj;
+    mat4 unjitteredViewProj;
+    mat4 prevUnjitteredViewProj;
+    vec4 jitterParams;
 } ubo;
 
 void main() {
@@ -52,4 +59,6 @@ void main() {
     }
 
     outColor = vec4(col, shapeAlpha * inAlpha);
+    outMotion = vec2(0.0);
+    outReactive = 0.90;
 }

@@ -7,7 +7,7 @@
 #include <random>
 #include <stdexcept>
 
-Application::Application(int width, int height, const char* title, rhi::BackendType backend)
+Application::Application(int width, int height, const char* title, rhi::BackendType backend, const std::string& extraPluginDir)
     : m_width(width), m_height(height), m_title(title), m_backend(backend) {
     initWindow();
 
@@ -21,7 +21,7 @@ Application::Application(int width, int height, const char* title, rhi::BackendT
 
     m_chunkManager = std::make_unique<ChunkManager>(*m_device, m_config.viewRadius);
 
-    m_renderer = std::make_unique<Renderer>(*m_device, m_window);
+    m_renderer = std::make_unique<Renderer>(*m_device, m_window, extraPluginDir);
     m_camera->setAspectRatio(m_renderer->getAspectRatio());
 
     m_chunkManager->regenerateAll(*m_device, m_config);
@@ -220,10 +220,17 @@ void Application::keyCallback(GLFWwindow* window, int key, int, int action, int)
         app->m_chunkManager->setRadius(*app->m_device, app->m_config.viewRadius, app->m_config);
     } else if (key == GLFW_KEY_M) {
         int currentMode = static_cast<int>(app->m_config.debugMode);
-        currentMode = (currentMode + 1) % 4;
+        currentMode = (currentMode + 1) % 7;
         app->m_config.debugMode = static_cast<float>(currentMode);
     } else if (key == GLFW_KEY_F) {
         app->m_config.wireframe = !app->m_config.wireframe;
+    } else if (key == GLFW_KEY_Y) {
+        app->m_config.playerMode = !app->m_config.playerMode;
+        app->m_camera->setMode(
+            app->m_config.playerMode ? CameraMode::Player : CameraMode::FreeFly,
+            app->m_config,
+            app->m_renderer->getStructureRenderer()
+        );
     }
 
     if (needsRegen) {
@@ -251,12 +258,26 @@ void Application::run() {
 
         glfwPollEvents();
 
-        m_camera->update(deltaTime, m_window);
+        CameraMode desiredMode = m_config.playerMode ? CameraMode::Player : CameraMode::FreeFly;
+        if (m_camera->getMode() != desiredMode) {
+            m_camera->setMode(desiredMode, m_config, m_renderer->getStructureRenderer());
+        }
+        if (m_hudInfo.snapRequested) {
+            m_hudInfo.snapRequested = false;
+            m_camera->snapToGround(m_config, m_renderer->getStructureRenderer());
+        }
+
+        if (m_camera->getMode() == CameraMode::Player) {
+            m_camera->updatePlayer(deltaTime, m_window, m_config, m_renderer->getStructureRenderer(), m_renderer->getFoliageRenderer());
+        } else {
+            m_camera->update(deltaTime, m_window);
+        }
         m_chunkManager->updateCoordsAndLOD(m_camera->getPosition(), m_config);
 
         m_hudInfo.fps = m_currentFPS;
         m_hudInfo.activeChunks = m_chunkManager->getChunkCount();
         m_hudInfo.mouseCaptured = m_camera->isMouseCaptured();
+        m_hudInfo.playerState = m_camera->getPlayerState();
 
         m_renderer->renderFrame(
             m_window,
@@ -275,16 +296,27 @@ int Application::runSmokeTest(int numFrames) {
     using clock = std::chrono::high_resolution_clock;
     double totalCpuMs = 0.0;
     int rendered = 0;
+    m_renderer->setSmokeTestMode(true);
+    if (m_config.playerMode) {
+        m_camera->setMode(CameraMode::Player, m_config, m_renderer->getStructureRenderer());
+    }
 
     for (int i = 0; i < numFrames + 3 && rendered < numFrames; ++i) {
+        if (i == 1 && m_config.materialResolution >= 2048) {
+            m_renderer->requestMaterialRebuild(static_cast<uint32_t>(m_config.materialResolution));
+        }
         glfwPollEvents();
         auto t0 = clock::now();
 
         m_config.advanceTime(0.016f);
+        if (m_config.playerMode) {
+            m_camera->updatePlayer(0.016f, m_window, m_config, m_renderer->getStructureRenderer(), m_renderer->getFoliageRenderer());
+        }
         m_chunkManager->updateCoordsAndLOD(m_camera->getPosition(), m_config);
         m_hudInfo.fps = 60.0f;
         m_hudInfo.activeChunks = m_chunkManager->getChunkCount();
         m_hudInfo.mouseCaptured = false;
+        m_hudInfo.playerState = m_camera->getPlayerState();
 
         bool ok = m_renderer->renderFrame(
             m_window,
@@ -308,12 +340,23 @@ int Application::runSmokeTest(int numFrames) {
     std::cout << "[SmokeTest] Backend=" << m_device->getBackendName()
               << " | GPU=\"" << m_device->getDeviceName() << "\""
               << " | HardwareRT=" << (m_device->supportsHardwareRayTracing() ? "YES" : "NO")
+              << " | FG=" << (m_config.frameGenEnabled ? "ON" : "OFF")
+              << " | Mode=" << (m_config.playerMode ? "Player" : "FreeFly")
               << " | Resolution=" << m_device->getSwapchainWidth() << "x" << m_device->getSwapchainHeight()
               << " | Chunks=" << m_chunkManager->getChunkCount()
               << " | Frames=" << rendered
               << " | AvgCPU=" << std::fixed << std::setprecision(2) << avgCpuMs << "ms"
               << " | LastGPU=" << m_device->getLastGpuFrameTimeMs() << "ms"
               << std::endl;
+
+    auto passTimings = m_device->getLastPassTimings();
+    if (!passTimings.empty()) {
+        std::cout << "[PassTimings]";
+        for (const auto& pt : passTimings) {
+            std::cout << " " << pt.name << "=" << std::fixed << std::setprecision(2) << pt.ms << "ms";
+        }
+        std::cout << std::endl;
+    }
 
     return (rendered > 0) ? 0 : 1;
 }

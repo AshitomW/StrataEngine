@@ -16,7 +16,8 @@ public:
         int width = 1280,
         int height = 720,
         const char* title = "Next-Gen Procedural Terrain Engine",
-        rhi::BackendType backend = rhi::BackendType::Vulkan
+        rhi::BackendType backend = rhi::BackendType::Vulkan,
+        const std::string& extraPluginDir = ""
     );
     ~Application();
 
@@ -25,6 +26,8 @@ public:
 
     void run();
     int runSmokeTest(int numFrames = 5);
+    TerrainConfig& getConfig() { return m_config; }
+    bool supportsHardwareRT() const { return m_device && m_device->supportsHardwareRayTracing(); }
 
 private:
     void initWindow();

@@ -38,7 +38,7 @@ void ChunkManager::createLODIndexBuffers(rhi::RHIDevice& device) {
 
         m_lodIndexBuffers[lod] = device.createBuffer(
             bufferSize,
-            rhi::BufferUsage::Index | rhi::BufferUsage::TransferDst,
+            rhi::BufferUsage::Index | rhi::BufferUsage::TransferDst | rhi::BufferUsage::AccelerationStructureInput,
             rhi::MemoryUsage::GpuOnly
         );
         device.uploadBuffer(*m_lodIndexBuffers[lod], indices.data(), bufferSize);

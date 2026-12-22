@@ -186,6 +186,11 @@ struct TerrainConfig {
     bool gtaoEnabled = true;
     float gtaoStrength = 0.75f;
     bool usePBRTextures = true;
+    int materialResolution = 1024;
+    bool pomEnabled = true;
+    float pomScale = 0.045f;
+    float heightLerpSharpness = 0.16f;
+    bool hexTilingEnabled = true;
 
     int weatherType = 1; // 0: Clear, 1: PartlyCloudy, 2: Overcast, 3: Rain, 4: Thunderstorm, 5: Snow, 6: Foggy
     bool weatherAutoTransition = true;
@@ -197,15 +202,29 @@ struct TerrainConfig {
     float fogMultiplier = 1.0f;
     float lightningFlash = 0.0f;
 
-    bool showStructures = false;
-    float structureDensity = 0.0f;
+    bool showStructures = true;
+    float structureDensity = 1.0f;
+    uint32_t structureCategoryMask = 0x3FFu; // Bits 0..9 for all 10 categories
 
     bool ssrEnabled = true;
+    bool rtShadowsEnabled = false;
+    bool rtWaterReflectionsEnabled = false;
+    bool rtGIEnabled = false;
+    float rtGIIntensity = 0.85f;
     bool godRaysEnabled = true;
     float godRaysIntensity = 0.55f;
     bool cdlodMorph = true;
     bool sharpenEnabled = true;
     int chunkBudgetPerFrame = 16;
+
+    bool taaEnabled = true;
+    float taaSharpness = 0.25f;
+    bool frameGenEnabled = false;
+    int frameGenMode = 0; // 0: Native Optical Flow, 1: MetalFX (if supported)
+    int temporalDebugMode = 0; // 0: Off, 1: MotionVectors, 2: ReactiveMask, 3: OpticalFlow, 4: Disocclusion
+
+    bool playerMode = false;
+    bool playerHeadBob = true;
 
     void toggleWater() {
         showWater = !showWater;
@@ -249,6 +268,11 @@ struct GlobalUBO {
     glm::vec4 weatherParams;
     glm::vec4 weatherParams2;
     glm::vec4 tracingParams; // x: ssrEnabled, y: godRaysIntensity, z: cdlodMorph, w: sharpenEnabled
+    glm::vec4 materialParams; // x: pomScale (0 if disabled), y: heightLerpDepth, z: hexTiling, w: mipBias/normalScale
+    glm::mat4 prevViewProj;
+    glm::mat4 unjitteredViewProj;
+    glm::mat4 prevUnjitteredViewProj;
+    glm::vec4 jitterParams;   // x: currX, y: currY, z: prevX, w: prevY
 };
 
 struct ShadowPushConstants {

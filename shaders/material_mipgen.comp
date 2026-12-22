@@ -1,0 +1,52 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, rgba8) uniform readonly image2DArray inAlbedoHeight;
+layout(set = 0, binding = 1, rgba8) uniform readonly image2DArray inNormalORM;
+layout(set = 0, binding = 2, rgba8) uniform writeonly image2DArray outAlbedoHeight;
+layout(set = 0, binding = 3, rgba8) uniform writeonly image2DArray outNormalORM;
+
+void main() {
+    ivec3 dstCoord = ivec3(gl_GlobalInvocationID);
+    ivec3 dstDims = imageSize(outAlbedoHeight);
+    if (dstCoord.x >= dstDims.x || dstCoord.y >= dstDims.y || dstCoord.z >= dstDims.z) return;
+
+    ivec3 srcDims = imageSize(inAlbedoHeight);
+    ivec2 base = dstCoord.xy * 2;
+    int layer = dstCoord.z;
+
+    vec4 albSum = vec4(0.0);
+    vec3 normSum = vec3(0.0);
+    float roughSum = 0.0;
+    float aoSum = 0.0;
+
+    for (int dy = 0; dy < 2; ++dy) {
+        for (int dx = 0; dx < 2; ++dx) {
+            ivec3 sc = ivec3(min(base + ivec2(dx, dy), srcDims.xy - ivec2(1)), layer);
+            vec4 a = imageLoad(inAlbedoHeight, sc);
+            vec4 n = imageLoad(inNormalORM, sc);
+
+            albSum += a;
+            vec2 nXY = n.xy * 2.0 - 1.0;
+            float nZ = sqrt(max(0.0, 1.0 - dot(nXY, nXY)));
+            normSum += vec3(nXY, nZ);
+            roughSum += n.z;
+            aoSum += n.w;
+        }
+    }
+
+    vec4 albOut = albSum * 0.25;
+    vec3 avgNorm = normSum * 0.25;
+    float normLen = length(avgNorm);
+    vec3 unitNorm = (normLen > 1e-4) ? (avgNorm / normLen) : vec3(0.0, 0.0, 1.0);
+
+    // Toksvig normal-variance roughness folding to eliminate distant specular shimmer
+    float variance = clamp(1.0 - normLen, 0.0, 1.0);
+    float avgRough = roughSum * 0.25;
+    float filteredRough = clamp(sqrt(avgRough * avgRough + variance * 0.85), 0.04, 1.0);
+
+    imageStore(outAlbedoHeight, dstCoord, albOut);
+    imageStore(outNormalORM, dstCoord, vec4(unitNorm.x * 0.5 + 0.5, unitNorm.y * 0.5 + 0.5, filteredRough, aoSum * 0.25));
+}
+

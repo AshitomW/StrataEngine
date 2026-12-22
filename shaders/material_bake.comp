@@ -5,6 +5,10 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 layout(set = 0, binding = 0, rgba8) uniform writeonly image2DArray outAlbedoHeight;
 layout(set = 0, binding = 1, rgba8) uniform writeonly image2DArray outNormalORM;
 
+layout(push_constant) uniform BakePC {
+    ivec4 params; // x: layerOffset
+} pc;
+
 uint hashU(uvec2 p, uint seed) {
     uint h = seed;
     h ^= p.x * 0x9e3779b9u + 0x7f4a7c15u;
@@ -178,8 +182,8 @@ void evaluateLayer(int layer, vec2 uv, out vec3 albedo, out float height, out fl
         height = clamp(0.22 + leafMask * 0.58 + detail * 0.20, 0.0, 1.0);
         roughness = mix(0.92, 0.78, leafMask);
         ao = mix(0.55, 1.0, leafMask);
-    } else {
-        // Layer 7: Arctic Permafrost, Autumn Moss & Lichen
+    } else if (layer == 7) {
+        // Layer 7: Arctic Permafrost, Tundra Moss & Lichen
         float macro = tileFbm(uv, 4, 4, 801u);
         float stones = smoothstep(0.10, 0.44, tileWorley(uv, 10, 802u));
         float detail = tileNoise(uv, 64, 803u);
@@ -196,17 +200,117 @@ void evaluateLayer(int layer, vec2 uv, out vec3 albedo, out float height, out fl
         height = clamp(stones * 0.65 + detail * 0.20 + 0.15, 0.0, 1.0);
         roughness = mix(0.75, 0.92, stones);
         ao = mix(0.52, 1.0, stones);
+    } else if (layer == 8) {
+        // Layer 8: Alpine Talus & Loose Scree
+        float scree = tileWorley(uv, 16, 901u);
+        float fineStones = tileWorley(uv, 32, 902u);
+        float dust = tileFbm(uv, 8, 3, 903u) * 0.5 + 0.5;
+        float sharpStone = smoothstep(0.08, 0.45, min(scree, fineStones * 1.15));
+        vec3 slate = vec3(0.22, 0.23, 0.25);
+        vec3 grit  = vec3(0.34, 0.33, 0.31);
+        vec3 dustCol = vec3(0.18, 0.17, 0.16);
+        albedo = mix(dustCol, mix(slate, grit, dust), sharpStone);
+        height = clamp(sharpStone * 0.72 + dust * 0.22, 0.0, 1.0);
+        roughness = mix(0.94, 0.74, sharpStone);
+        ao = mix(0.42, 1.0, sharpStone);
+    } else if (layer == 9) {
+        // Layer 9: Wet Riverbed Cobbles
+        float cobble = tileWorley(uv, 12, 1001u);
+        float smoothStone = clamp(1.0 - cobble * 1.65, 0.0, 1.0);
+        float tone = tileFbm(uv, 8, 3, 1002u) * 0.5 + 0.5;
+        vec3 wetSilt = vec3(0.08, 0.075, 0.065);
+        vec3 pebbleA = vec3(0.24, 0.23, 0.21);
+        vec3 pebbleB = vec3(0.32, 0.29, 0.25);
+        albedo = mix(wetSilt, mix(pebbleA, pebbleB, tone), smoothstep(0.05, 0.42, smoothStone));
+        height = clamp(pow(smoothStone, 0.75) * 0.85 + 0.1, 0.0, 1.0);
+        roughness = mix(0.38, 0.22, smoothStone);
+        ao = mix(0.35, 1.0, smoothStone);
+    } else if (layer == 10) {
+        // Layer 10: Dense Pine Needles & Conifer Floor
+        float mat = tileFbm(uv, 8, 4, 1101u);
+        float needles = tileNoise(uv, 48, 1102u) * 0.6 + tileNoise(uv, 96, 1103u) * 0.4;
+        float cones = smoothstep(0.15, 0.42, tileWorley(uv, 14, 1104u));
+        vec3 pineBrown = vec3(0.22, 0.14, 0.07);
+        vec3 darkDuff  = vec3(0.11, 0.075, 0.045);
+        vec3 mossHint  = vec3(0.09, 0.16, 0.05);
+        albedo = mix(darkDuff, pineBrown, smoothstep(-0.3, 0.35, mat));
+        albedo = mix(albedo, mossHint, smoothstep(0.20, 0.48, needles) * 0.35);
+        albedo *= (0.78 + cones * 0.28 + needles * 0.16);
+        height = clamp(0.25 + cones * 0.48 + needles * 0.25, 0.0, 1.0);
+        roughness = 0.88;
+        ao = mix(0.50, 0.98, cones);
+    } else if (layer == 11) {
+        // Layer 11: Highland Heather & Peat
+        float clump = tileWorley(uv, 10, 1201u);
+        float micro = tileFbm(uv, 16, 3, 1202u) * 0.5 + 0.5;
+        vec3 peat   = vec3(0.13, 0.10, 0.08);
+        vec3 heather = vec3(0.28, 0.16, 0.24);
+        vec3 dryGrass = vec3(0.34, 0.28, 0.12);
+        float hMask = smoothstep(0.18, 0.52, clump);
+        albedo = mix(peat, mix(dryGrass, heather, smoothstep(0.35, 0.72, micro)), hMask);
+        height = clamp(0.20 + hMask * 0.55 + micro * 0.22, 0.0, 1.0);
+        roughness = mix(0.92, 0.80, hMask);
+        ao = mix(0.48, 1.0, hMask);
+    } else if (layer == 12) {
+        // Layer 12: Glacial Blue Ice & Crevasses
+        float crack = smoothstep(0.02, 0.22, tileWorley(uv, 6, 1301u));
+        float shear = sin((uv.x + uv.y) * 6.2831853 * 5.0 + tileFbm(uv, 4, 3, 1302u) * 3.0) * 0.5 + 0.5;
+        float frost = tileNoise(uv, 48, 1303u) * 0.5 + 0.5;
+        vec3 deepIce  = vec3(0.22, 0.48, 0.68);
+        vec3 paleIce  = vec3(0.68, 0.84, 0.94);
+        albedo = mix(deepIce, paleIce, clamp(crack * 0.65 + shear * 0.35, 0.0, 1.0));
+        albedo = mix(albedo, vec3(0.86, 0.92, 0.98), frost * 0.25);
+        height = clamp(crack * 0.72 + shear * 0.20 + frost * 0.08, 0.0, 1.0);
+        roughness = mix(0.12, 0.32, frost * (1.0 - crack * 0.5));
+        ao = mix(0.55, 1.0, crack);
+    } else if (layer == 13) {
+        // Layer 13: Volcanic Basalt Columns
+        float cell = tileWorley(uv, 8, 1401u);
+        float edge = smoothstep(0.04, 0.18, cell);
+        float grain = tileFbm(uv, 16, 3, 1402u) * 0.5 + 0.5;
+        vec3 basaltDark = vec3(0.075, 0.080, 0.090);
+        vec3 basaltMid  = vec3(0.145, 0.150, 0.165);
+        albedo = mix(basaltDark, basaltMid, grain) * (0.65 + 0.38 * edge);
+        height = clamp(edge * 0.75 + grain * 0.20, 0.0, 1.0);
+        roughness = clamp(0.86 - grain * 0.14, 0.62, 0.94);
+        ao = mix(0.40, 1.0, edge);
+    } else if (layer == 14) {
+        // Layer 14: Damp Cliff Moss & Lichen
+        float baseRock = smoothstep(0.08, 0.40, tileWorley(uv, 8, 1501u));
+        float mossPatch = smoothstep(-0.10, 0.35, tileFbm(uv, 6, 4, 1502u));
+        float micro = tileNoise(uv, 48, 1503u) * 0.5 + 0.5;
+        vec3 wetSlate = vec3(0.16, 0.17, 0.18);
+        vec3 emeraldMoss = vec3(0.08, 0.23, 0.055);
+        vec3 oliveMoss = vec3(0.17, 0.26, 0.075);
+        albedo = mix(wetSlate * baseRock, mix(emeraldMoss, oliveMoss, micro), mossPatch * 0.85);
+        height = clamp(baseRock * 0.45 + mossPatch * 0.45 + micro * 0.10, 0.0, 1.0);
+        roughness = mix(0.55, 0.86, mossPatch);
+        ao = mix(0.45, 1.0, max(baseRock, mossPatch));
+    } else {
+        // Layer 15: Furrowed Conifer/Oak Tree Bark
+        float furrow = sin(uv.x * 6.2831853 * 12.0 + tileFbm(vec2(uv.x, uv.y * 0.35), 4, 3, 1601u) * 3.8) * 0.5 + 0.5;
+        float plates = smoothstep(0.10, 0.42, tileWorley(vec2(uv.x * 2.0, uv.y * 0.5), 8, 1602u));
+        float micro = tileNoise(uv, 48, 1603u) * 0.5 + 0.5;
+        vec3 barkDark = vec3(0.10, 0.068, 0.042);
+        vec3 barkMid  = vec3(0.24, 0.165, 0.105);
+        vec3 lichen   = vec3(0.22, 0.25, 0.16);
+        albedo = mix(barkDark, barkMid, clamp(furrow * 0.65 + plates * 0.35, 0.0, 1.0));
+        albedo = mix(albedo, lichen, smoothstep(0.70, 0.92, micro) * 0.30);
+        height = clamp(furrow * 0.55 + plates * 0.35 + micro * 0.10, 0.0, 1.0);
+        roughness = clamp(0.92 - furrow * 0.10, 0.72, 0.96);
+        ao = mix(0.40, 1.0, furrow * 0.7 + plates * 0.3);
     }
 }
 
 void main() {
     ivec3 gid = ivec3(gl_GlobalInvocationID);
     ivec3 dims = imageSize(outAlbedoHeight);
-    if (gid.x >= dims.x || gid.y >= dims.y || gid.z >= dims.z) return;
+    int layer = gid.z + pc.params.x;
+    if (gid.x >= dims.x || gid.y >= dims.y || layer >= dims.z) return;
 
+    ivec3 outCoord = ivec3(gid.xy, layer);
     vec2 uv = (vec2(gid.xy) + 0.5) / vec2(dims.xy);
     vec2 eps = vec2(1.0) / vec2(dims.xy);
-    int layer = gid.z;
 
     vec3 albedo;
     float hC, rough, ao;
@@ -216,10 +320,10 @@ void main() {
     evaluateLayer(layer, fract(uv + vec2(eps.x, 0.0)), dummyA, hR, dR, dAO);
     evaluateLayer(layer, fract(uv + vec2(0.0, eps.y)), dummyA, hU, dR, dAO);
 
-    float bumpStrength = (layer == 2) ? 1.8 : ((layer == 3) ? 2.2 : 5.0);
+    float bumpStrength = (layer == 2) ? 2.0 : ((layer == 3) ? 2.4 : ((layer == 12) ? 3.2 : 5.5));
     vec3 tNorm = normalize(vec3((hC - hR) * bumpStrength, (hC - hU) * bumpStrength, 1.0));
 
-    imageStore(outAlbedoHeight, gid, vec4(albedo, hC));
-    imageStore(outNormalORM, gid, vec4(tNorm.x * 0.5 + 0.5, tNorm.y * 0.5 + 0.5, rough, ao));
+    imageStore(outAlbedoHeight, outCoord, vec4(albedo, hC));
+    imageStore(outNormalORM, outCoord, vec4(tNorm.x * 0.5 + 0.5, tNorm.y * 0.5 + 0.5, rough, ao));
 }
 

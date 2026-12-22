@@ -10,9 +10,11 @@ endif()
 option(ENABLE_VULKAN "Enable Vulkan RHI backend" ON)
 if(APPLE)
     option(ENABLE_METAL "Enable native Apple Metal RHI backend" ON)
+    option(ENABLE_METALFX "Enable Apple MetalFX hook on macOS" ON)
     enable_language(OBJCXX)
 else()
     option(ENABLE_METAL "Enable native Apple Metal RHI backend" OFF)
+    option(ENABLE_METALFX "Enable Apple MetalFX hook on macOS" OFF)
 endif()
 
 find_package(glfw3 REQUIRED)
@@ -52,27 +54,36 @@ set(SHADERS
     bloom_downsample.comp
     bloom_upsample.comp
     cloud_noise_bake.comp
+    fg_interpolate.comp
+    fg_luma_pyramid.comp
+    fg_optical_flow.comp
+    foliage.frag
+    foliage.vert
     gtao.comp
     gtao_blur.comp
     material_bake.comp
-    postprocess.vert
+    material_mipgen.comp
     postprocess.frag
-    precipitation.vert
+    postprocess.vert
     precipitation.frag
-    shadow_terrain.vert
+    precipitation.vert
+    present_blit.frag
+    present_blit.vert
+    rt_denoise.comp
     shadow_foliage.vert
-    terrain.comp
-    terrain.vert
-    terrain.frag
-    volumetric_rays.comp
-    foliage.vert
-    foliage.frag
-    sky.vert
+    shadow_terrain.vert
     sky.frag
-    water_spectrum.comp
-    water_ripples.comp
-    water.vert
+    sky.vert
+    taa.comp
+    terrain.comp
+    terrain_rt_verts.comp
+    terrain.frag
+    terrain.vert
+    volumetric_rays.comp
     water.frag
+    water.vert
+    water_ripples.comp
+    water_spectrum.comp
 )
 
 set(SHADER_OUTPUTS "")
@@ -97,7 +108,7 @@ foreach(SHADER ${SHADERS})
         add_custom_command(
             OUTPUT ${MSL_FILE} ${MAP_FILE}
             COMMAND ${SPIRV_CROSS} ${SPV_FILE} --msl --msl-version 30000 ${MSL_EXTRA_FLAGS} --output ${MSL_FILE}
-            COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/gen_metal_map.py ${SPIRV_CROSS} ${SPV_FILE} ${MAP_FILE}
+            COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/gen_metal_map.py ${SPIRV_CROSS} ${SPV_FILE} ${MAP_FILE} ${MSL_FILE}
             DEPENDS ${SPV_FILE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/gen_metal_map.py
             COMMENT "Cross-compiling ${SHADER}.spv -> MSL + binding map"
         )
@@ -105,6 +116,38 @@ foreach(SHADER ${SHADERS})
     endif()
 endforeach()
 add_custom_target(shaders ALL DEPENDS ${SHADER_OUTPUTS})
+
+set(RT_SHADERS
+    rt_shadows.comp
+    rt_water_refl.comp
+    rt_gi.comp
+)
+
+set(RT_SHADER_OUTPUTS "")
+foreach(SHADER ${RT_SHADERS})
+    set(SPV_FILE ${SHADER_BIN}/${SHADER}.spv)
+    add_custom_command(
+        OUTPUT ${SPV_FILE}
+        COMMAND ${GLSLC} --target-env=vulkan1.2 ${SHADER_SRC}/${SHADER} -o ${SPV_FILE}
+        DEPENDS ${SHADER_SRC}/${SHADER}
+        COMMENT "Compiling RT shader ${SHADER} -> SPIR-V (vk1.2)"
+    )
+    list(APPEND RT_SHADER_OUTPUTS ${SPV_FILE})
+
+    if(ENABLE_METAL)
+        set(MSL_FILE ${SHADER_BIN}/${SHADER}.metal)
+        set(MAP_FILE ${SHADER_BIN}/${SHADER}.metal.map)
+        add_custom_command(
+            OUTPUT ${MSL_FILE} ${MAP_FILE}
+            COMMAND ${SPIRV_CROSS} ${SPV_FILE} --msl --msl-version 30000 --output ${MSL_FILE}
+            COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/gen_metal_map.py ${SPIRV_CROSS} ${SPV_FILE} ${MAP_FILE} ${MSL_FILE}
+            DEPENDS ${SPV_FILE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/gen_metal_map.py
+            COMMENT "Cross-compiling RT shader ${SHADER}.spv -> MSL 3.0 + binding map"
+        )
+        list(APPEND RT_SHADER_OUTPUTS ${MSL_FILE} ${MAP_FILE})
+    endif()
+endforeach()
+add_custom_target(rt_shaders ALL DEPENDS ${RT_SHADER_OUTPUTS})
 
 # Dear ImGui static library
 set(IMGUI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/vendor/imgui)
@@ -140,11 +183,16 @@ set(ENGINE_SOURCES
     src/main.cpp
     src/app/Application.cpp
     src/camera/Camera.cpp
+    src/plugin/ContentPackManager.cpp
+    src/plugin/PluginManager.cpp
     src/renderer/AtmosphereRenderer.cpp
     src/renderer/FoliageRenderer.cpp
+    src/renderer/FrameGenSystem.cpp
     src/renderer/GTAORenderer.cpp
     src/renderer/MaterialLibrary.cpp
+    src/renderer/TextureLoader.cpp
     src/renderer/PrecipitationRenderer.cpp
+    src/renderer/RayTracingManager.cpp
     src/renderer/Renderer.cpp
     src/renderer/ShadowRenderer.cpp
     src/renderer/SkyRenderer.cpp
@@ -173,10 +221,17 @@ if(ENABLE_METAL)
         src/rhi/metal/MetalDevice.mm
     )
     set_source_files_properties(src/rhi/metal/MetalDevice.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+    if(ENABLE_METALFX)
+        find_library(METALFX_FRAMEWORK MetalFX)
+        if(METALFX_FRAMEWORK)
+            list(APPEND ENGINE_SOURCES src/rhi/metal/MetalFXPlugin.mm)
+            set_source_files_properties(src/rhi/metal/MetalFXPlugin.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+        endif()
+    endif()
 endif()
 
 add_executable(strata ${ENGINE_SOURCES})
-add_dependencies(strata shaders)
+add_dependencies(strata shaders rt_shaders)
 
 target_include_directories(strata PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -196,14 +251,29 @@ if(ENABLE_METAL)
         "-framework QuartzCore"
         "-framework Foundation"
         "-framework Cocoa"
+        "-framework ImageIO"
+        "-framework CoreGraphics"
     )
+    if(ENABLE_METALFX AND METALFX_FRAMEWORK)
+        target_compile_definitions(strata PRIVATE TERRAIN_ENABLE_METALFX=1)
+        target_link_libraries(strata PRIVATE "-framework MetalFX")
+    endif()
 endif()
 
 target_link_libraries(strata PRIVATE
     strata_imgui
     glfw
+    ${CMAKE_DL_LIBS}
 )
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(strata PRIVATE -Wall -Wextra)
 endif()
+
+# Sample native plugin target (verifies C-ABI plugin SDK)
+add_library(strata_sample_plugin SHARED plugins/sample_plugin/SamplePlugin.cpp)
+target_include_directories(strata_sample_plugin PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+set_target_properties(strata_sample_plugin PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins"
+)
